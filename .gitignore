@@ -1,0 +1,25 @@
+# Never track environment secrets or state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.log
+*.log.*
+node_modules/
+.venv/
+dist/
+coverage/
+backup/
+backups/
+private/
+secrets/
+*.token
+*.credentials
+.DS_Store
