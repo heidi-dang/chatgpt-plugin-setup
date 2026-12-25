@@ -13,10 +13,14 @@ printf '#!/bin/sh\nprintf "22\\n"\n' > "$tmp/node22"
 chmod 0700 "$tmp/node22"
 GITHUB_ACTIONS=true CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$tmp/node22" bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle" --offline-test
 test -x "$tmp/bundle/tunnel-client"
+[[ "$(stat -c %a "$tmp/.prepare.lock")" == 600 ]]
 [[ "$(stat -c %a "$tmp/bundle/backend.env")" == 600 ]]
 grep -qx "CPTR_DATA_DIR=/var/lib/cptr/data" "$tmp/bundle/backend.env"
 test -f "$tmp/bundle/units/cptr-mcp.service"
 grep -q UNQUALIFIED "$tmp/bundle/STATUS"
+chmod 0666 "$tmp/.prepare.lock"
+GITHUB_ACTIONS=true CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$tmp/node22" bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle-retry" --offline-test
+[[ "$(stat -c %a "$tmp/.prepare.lock")" == 600 ]]
 if bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle" --offline-test; then exit 1; fi
 chmod 644 "$tmp/token"
 if bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/failed" --offline-test; then exit 1; fi

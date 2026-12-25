@@ -17,6 +17,26 @@ umask 077
 [[ ! -L "$parent/.prepare.lock" ]] || exit 65
 exec 9>>"$parent/.prepare.lock"
 flock -n 9 || exit 75
+python3 -I - "$parent/.prepare.lock" <<'PY'
+import os
+import stat
+import sys
+
+fd_info = os.fstat(9)
+path_info = os.lstat(sys.argv[1])
+if (
+    not stat.S_ISREG(fd_info.st_mode)
+    or not stat.S_ISREG(path_info.st_mode)
+    or fd_info.st_uid != os.geteuid()
+    or fd_info.st_nlink != 1
+    or (fd_info.st_dev, fd_info.st_ino) != (path_info.st_dev, path_info.st_ino)
+):
+    raise SystemExit("Untrusted prepare lock")
+os.fchmod(9, 0o600)
+os.fsync(9)
+if stat.S_IMODE(os.fstat(9).st_mode) != 0o600:
+    raise SystemExit("Prepare lock permissions could not be secured")
+PY
 dest="$parent/$name"
 [[ ! -e "$dest" && ! -L "$dest" ]] || exit 73
 tmp="$(mktemp -d "$parent/.prepare.XXXXXXXX")"
