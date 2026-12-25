@@ -33,3 +33,12 @@ Implement PRE-01/PRE-02 with durable ownership/provenance and interruption/confl
 
 ## Implementation follow-up
 Toolchain provenance and resume changes introduced; exact-SHA testing pending. Concurrency and startup diagnostic regression coverage still outstanding. Do not certify production.
+
+## Remediation verification — 5b7aacaca36c01c60b6b70beea66c1567747e74d
+- PRE-01/PRE-02: atomic tree provenance and digest-bound resume implemented at a503532b; lock hardening and additional regressions at 5b7aacaca36c01c60b6b70beea66c1567747e74d. Unit tests pass; privileged end-to-end publication/recovery remains open.
+- PRE-03: sanitized diagnostics implemented and regression-tested. Both integration logs show transport unavailable or timed out, then authenticated discovery succeeds approximately two seconds later. No authentication or readiness gate relaxed.
+- Bootstrap workflow 51802720073: jobs 160149419876 (22.04), 160149419595 (24.04) passed. Offline suite includes five provenance tests and two probe tests.
+- Integration workflow 51802720113: jobs 160149419638 (22.04), 160149419985 (24.04) passed; each 313 plugin tests, five backend integration tests, authenticated discovery and local qualification. No boot enablement or tunnel activation.
+- Replit Free Mode reported clean a503532b05fec7e20477c48d841948fde7bf5832, PYTHONDONTWRITEBYTECODE=1 bash tests/development-checks.sh exit 0 (five shell suites, 46 Python tests), python3 tests/test_toolchain_provenance.py exit 0 (three tests). No edits or paid usage reported. This is prior-revision agent evidence.
+- Coverage gap: full-build CI copies runner Node directly into /opt/cptr-toolchain/bin/node, bypassing archive acquisition, provenance sealing and privileged publication. Add an isolated privileged integration gate for actual install-toolchain.sh, verified resume, mismatch, interrupted publication and concurrent invocations. Do not replace existing gates. Real VPS reboot, restore, rollback and public/client qualification remain open.
+- Documentation-only follow-up requires its own exact-SHA CI evidence. No production certification, merge, deployment or spending authorized.
