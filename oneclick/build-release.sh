@@ -14,6 +14,7 @@ read_sha() {
 }
 backend="$(read_sha BACKEND_SHA)"
 plugin="$(read_sha PLUGIN_SHA)"
+extension="$(read_sha EXTENSION_SHA)"
 for cmd in git uv npm node; do command -v "$cmd" >/dev/null || exit 69; done
 umask 077
 mkdir -- "$stage"
@@ -26,6 +27,7 @@ checkout() {
 }
 checkout https://github.com/heidi-dang/computer.git "$stage/computer" "$backend"
 checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugin" "$plugin"
+checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/extension" "$extension"
 [[ "$(node -p 'process.versions.node.split(".")[0]')" == 22 ]] || { echo 'Node 22 required' >&2; exit 69; }
 (cd "$stage/computer" &&
  npm ci --prefix cptr/frontend &&
@@ -34,6 +36,6 @@ checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugi
  export CPTR_DATA_DIR="$stage/test-data" &&
  .venv/bin/python -c "import asyncio; from cptr.utils.db import init_db; asyncio.run(init_db())" &&
  .venv/bin/python -m pytest -q)
-(cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && npm run check:cross-repo-contract)
-printf '%s\n' "$backend $plugin" >"$stage/build-complete"
+(cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && CPTR_BACKEND_REPO="$stage/computer" CPTR_EXTENSION_REPO="$stage/extension" npm run check:cross-repo-contract)
+printf '%s\n' "$backend $plugin $extension" >"$stage/build-complete"
 echo 'Staged build complete; activation requires separate qualification.'
