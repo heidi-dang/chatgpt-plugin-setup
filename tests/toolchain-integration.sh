@@ -73,6 +73,12 @@ test_enumeration_failure() {
 test_enumeration_failure
 mount -t tmpfs -o mode=0755 tmpfs /opt
 private_opt_owned=1
+arch="$(uname -m)"
+case "$arch" in
+  x86_64) foreign_arch=aarch64 ;;
+  aarch64) foreign_arch=x86_64 ;;
+  *) exit 65 ;;
+esac
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root"
 cat >"$tmp/node/root/bin/node" <<'NODE'
 #!/bin/sh
@@ -104,14 +110,14 @@ tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
 u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
 reject install_fixture "$n"
 test ! -e /opt/cptr-toolchain
-for invalid in 'uv 0.12.11 (x86_64-unknown-linux-gnu)' 'uv 0.12.10 (aarch64-unknown-linux-gnu)' 'uv 0.12.10 (x86_64-unknown-linux-musl)' 'uv 0.12.10 (x86_64-unknown-linux-gnu) extra'; do
+for invalid in "uv 0.12.11 ($arch-unknown-linux-gnu)" "uv 0.12.10 ($foreign_arch-unknown-linux-gnu)" "uv 0.12.10 ($arch-unknown-linux-musl)" "uv 0.12.10 ($arch-unknown-linux-gnu) extra"; do
   printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$invalid" >"$tmp/uv/root/uv"
   tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
   u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
   reject install_fixture "$n"
   test ! -e /opt/cptr-toolchain
 done
-printf '#!/bin/sh\nprintf "%%s\\n" "uv 0.12.10 (x86_64-unknown-linux-gnu)"\n' >"$tmp/uv/root/uv"
+printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "uv 0.12.10 ($arch-unknown-linux-gnu)" >"$tmp/uv/root/uv"
 tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
 u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
 test ! -e /opt/cptr-toolchain
