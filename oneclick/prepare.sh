@@ -19,6 +19,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 bash "$base/render-services.sh" "$release" "$tmp/units"
 python3 "$base/render-mcp-env.py" "$token" "$tmp/mcp.env"
 bash "$base/acquire-tunnel.sh" "$tmp/tunnel.zip"
-printf '%s\n' 'UNQUALIFIED: archive extraction, runtime authorization and sandbox checks required' > "$tmp/STATUS"
+python3 "$base/extract-tunnel.py" "$tmp/tunnel.zip" "$tmp/tunnel-client"
+printf '%s\n' 'UNQUALIFIED: runtime authorization and sandbox checks required' > "$tmp/STATUS"
 mv -T -- "$tmp" "$dest"
 echo "Prepared bundle: $dest (not activated)"
