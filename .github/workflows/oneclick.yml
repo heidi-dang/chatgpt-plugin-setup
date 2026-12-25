@@ -1,0 +1,23 @@
+name: OneClick bootstrap checks
+on:
+  push:
+    branches: ['feat/oneclick-v1']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: bash -n install.sh oneclick/preflight.sh
+      - run: bash install.sh --help
+      - run: |
+          set +e
+          bash install.sh
+          code=$?
+          test "$code" -eq 78
+      - run: bash install.sh --preflight
