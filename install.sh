@@ -17,5 +17,9 @@ if [[ "${1:-}" == --prepare ]]; then
   shift
   exec bash "$base/oneclick/prepare.sh" "$@"
 fi
+if [[ "${1:-}" == --configure-tunnel ]]; then
+  shift
+  exec python3 "$base/oneclick/configure-tunnel.py" "$@"
+fi
 echo 'Installation blocked: no signed, qualified zero-domain release tuple yet.' >&2
 exit 78
