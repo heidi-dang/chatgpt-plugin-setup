@@ -2,7 +2,7 @@ name: Cross-repository development build
 on:
   push:
     branches: ['feat/oneclick-v1']
-    paths: ['oneclick/releases.env', 'oneclick/build-release.sh', '.github/workflows/full-build.yml']
+    paths: ['oneclick/**', 'install.sh', 'tests/**', '.github/workflows/full-build.yml']
 permissions:
   contents: read
 jobs:
@@ -39,6 +39,7 @@ jobs:
           sudo chmod -R a+rX "$release"
           sudo chown root:root /opt/cptr/releases
           sudo chmod 0755 /opt/cptr/releases
+          sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
           sudo systemctl is-active cptr-backend.service cptr-mcp.service

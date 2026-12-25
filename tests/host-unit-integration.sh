@@ -69,7 +69,12 @@ for unit in cptr-backend cptr-mcp; do
   [[ "$(systemctl show -p LoadState --value "$unit.service")" == loaded ]]
   if systemctl is-active --quiet "$unit.service" || systemctl is-enabled --quiet "$unit.service"; then exit 1; fi
 done
-if bash "$base/install.sh" --install-local-units "$bundle"; then exit 1; fi
+before="$(stat -c '%i:%Y' /etc/cptr/mcp.env)"
+bash "$base/install.sh" --install-local-units "$bundle"
+[[ "$(stat -c '%i:%Y' /etc/cptr/mcp.env)" == "$before" ]]
 cmp "$bundle/mcp.env" /etc/cptr/mcp.env
+printf 'TOKEN=conflicting-fixture\n' > "$bundle/mcp.env"
+if bash "$base/install.sh" --install-local-units "$bundle"; then exit 1; fi
+grep -qx 'TOKEN=fixture-only' /etc/cptr/mcp.env
 bash "$base/cptrctl" recover-local-units
 echo "Actual fresh host provisioning and inactive unit transaction qualified"
