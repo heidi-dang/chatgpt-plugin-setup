@@ -220,5 +220,43 @@ class OwnershipTests(unittest.TestCase):
                 future.result(timeout=5)
         self.assertFalse((self.root / "destination/a").exists())
 
+class FinalBoundaryTests(unittest.TestCase):
+    setUp = BoundaryTests.setUp
+    tx = BoundaryTests.tx
+    interrupt = BoundaryTests.interrupt
+
+    def test_legacy_parent_preserved(self):
+        self.interrupt()
+        p = self.root / "state/coordinator.json"
+        doc = json.loads(p.read_text())
+        doc["version"] = 1
+        del doc["ids"]
+        p.write_text(json.dumps(doc))
+        before = p.read_bytes()
+        for action in (self.tx().recover, lambda: self.tx().begin({"a": b"X", "b": b"Y"})):
+            with self.assertRaisesRegex(mod.rb.RollbackError, "Legacy coordinator"):
+                action()
+            self.assertEqual(p.read_bytes(), before)
+            self.assertEqual((self.root / "destination/a").read_bytes(), b"A")
+            self.assertEqual((self.root / "destination/b").read_bytes(), b"B")
+
+    def test_terminal_rollback_sync_failure(self):
+        self.interrupt()
+        self.assertEqual(self.tx().recover(), "rolled-back")
+        with patch.object(mod.rb, "sync_directory", side_effect=OSError("fixture")):
+            with self.assertRaises(OSError):
+                self.tx().recover()
+        self.assertEqual(self.tx().recover(), "rolled-back")
+        self.assertEqual(list((self.root / "destination").iterdir()), [])
+
+    def test_terminal_rollback_foreign_target_preserved(self):
+        self.interrupt()
+        self.assertEqual(self.tx().recover(), "rolled-back")
+        p = self.root / "destination/a"
+        p.write_bytes(b"foreign")
+        with self.assertRaisesRegex(mod.rb.RollbackError, "Unexpected target"):
+            self.tx().recover()
+        self.assertEqual(p.read_bytes(), b"foreign")
+
 if __name__ == "__main__":
     unittest.main()

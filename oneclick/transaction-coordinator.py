@@ -53,6 +53,8 @@ class Coordinator:
             doc = json.loads(data)
         finally:
             os.close(fd)
+        if isinstance(doc, dict) and doc.get("version") == 1:
+            raise rb.RollbackError("Legacy coordinator manifest lacks child IDs; preserve workspace")
         if (not isinstance(doc, dict) or set(doc) != {"version", "names", "binding", "phase", "ids"}
                 or doc["version"] != 2 or not isinstance(doc["ids"], list)
                 or len(doc["ids"]) != len(self.names) or any(not isinstance(i, str) or not rb.TX_RE.fullmatch(i) for i in doc["ids"])
@@ -86,7 +88,7 @@ class Coordinator:
             try:
                 yield
             finally:
-                self.active = False
+                self.active = None
 
     def begin(self, payloads):
         if set(payloads) != set(self.names) or any(not isinstance(v, bytes) for v in payloads.values()):
@@ -130,6 +132,13 @@ class Coordinator:
             self.save("rolled-back")
             return "rolled-back"
         if phase == "rolled-back":
+            for c in self.children:
+                child = c.read()
+                if child is not None and child["phase"] != "rolled-back":
+                    raise rb.RollbackError("Inconsistent terminal rollback")
+                if os.path.lexists(c.target):
+                    raise rb.RollbackError("Unexpected target after rollback")
+            rb.sync_directory(self.dest)
             rb.sync_directory(self.state)
             return phase
         if phase in ("commit", "committed"):
