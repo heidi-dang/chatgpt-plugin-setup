@@ -63,14 +63,20 @@ export CPTR_TEST_BASE="$base"
 unshare --mount --propagation private bash -s <<'BOOTSTRAP'
 set -euo pipefail
 tmp="$(mktemp -d)"
+real_opt_owned=0
+private_opt_owned=0
+toolchain_owned=0
+final_mount_owned=0
+final_dir_owned=0
 cleanup_mounts() {
-  local rc=$? path
+  local rc=$? safe=1
   trap - EXIT
-  for path in /opt/cptr-toolchain /opt "$tmp/toolchain" "$tmp/real-opt"; do
-    if mountpoint -q "$path"; then umount "$path" || rc=1; fi
-  done
-  if ! mountpoint -q /opt/cptr-toolchain && ! mountpoint -q /opt; then
-    [[ ! -d /opt/cptr-toolchain ]] || rmdir /opt/cptr-toolchain || rc=1
+  if (( final_mount_owned )); then umount /opt/cptr-toolchain || safe=0; fi
+  if (( private_opt_owned )); then umount /opt || safe=0; fi
+  if (( toolchain_owned )); then umount "$tmp/toolchain" || safe=0; fi
+  if (( real_opt_owned )); then umount "$tmp/real-opt" || safe=0; fi
+  if (( safe )) && ! mountpoint -q "$tmp/toolchain" && ! mountpoint -q "$tmp/real-opt"; then
+    if (( final_dir_owned )); then rmdir /opt/cptr-toolchain || rc=1; fi
     rm -rf -- "$tmp" || rc=1
   else
     echo 'Private mounts remain active; refusing fixture deletion' >&2
@@ -83,7 +89,9 @@ trap cleanup_mounts EXIT
 # visible to the host transaction. Install first in a private /opt mount.
 mkdir "$tmp/real-opt"
 mount --bind /opt "$tmp/real-opt"
+real_opt_owned=1
 mount -t tmpfs -o mode=0755 tmpfs /opt
+private_opt_owned=1
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root" "$tmp/source"
 cp -a "$CPTR_TEST_BASE/oneclick/." "$tmp/source/"
 chown -R root:root "$tmp/source"
@@ -100,9 +108,13 @@ bash "$tmp/source/install-toolchain.sh" "$tmp/node.tar.xz" "$n" "$tmp/uv.tar.gz"
 # Preserve the published tree on the private mount while restoring real /opt.
 mkdir "$tmp/toolchain"
 mount --bind /opt/cptr-toolchain "$tmp/toolchain"
+toolchain_owned=1
 umount /opt
+private_opt_owned=0
 mkdir /opt/cptr-toolchain
+final_dir_owned=1
 mount --bind "$tmp/toolchain" /opt/cptr-toolchain
+final_mount_owned=1
 # The empty mountpoint is an owned fixture; remove only after unmount.
 # cleanup_mounts handles all namespace mounts in reverse order.
 mkdir "$tmp/hooks"

@@ -7,11 +7,12 @@ exec unshare --mount --propagation private bash -s -- "$base" <<'INNER'
 set -euo pipefail
 base="$1"
 tmp="$(mktemp -d)"
+private_opt_owned=0
 cleanup() {
-  local rc=$?
+  local rc=$? safe=1
   trap - EXIT
-  if mountpoint -q /opt; then umount /opt || rc=1; fi
-  if ! mountpoint -q /opt; then
+  if (( private_opt_owned )); then umount /opt || safe=0; fi
+  if (( safe )); then
     rm -rf -- "$tmp" || rc=1
   else
     echo 'Private /opt still mounted; refusing fixture cleanup' >&2
@@ -21,6 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mount -t tmpfs -o mode=0755 tmpfs /opt
+private_opt_owned=1
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root"
 cat >"$tmp/node/root/bin/node" <<'NODE'
 #!/bin/sh

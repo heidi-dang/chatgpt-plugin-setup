@@ -2,6 +2,7 @@ import importlib.util
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 import os
 spec = importlib.util.spec_from_file_location("provenance", pathlib.Path(__file__).resolve().parents[1] / "oneclick/toolchain-provenance.py")
 mod = importlib.util.module_from_spec(spec)
@@ -38,6 +39,20 @@ class ProvenanceTests(unittest.TestCase):
                 mod.publish_noreplace(conflict, destination)
             self.assertTrue(conflict.is_dir())
             self.assertEqual((destination / "payload").read_text(), "fixture")
+
+    def test_cross_directory_publication_syncs_both_parents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            stage = base / "stage"
+            stage.mkdir()
+            source = stage / "tree"
+            source.mkdir()
+            destination = base / "published"
+            with mock.patch.object(mod, "sync_dir", wraps=mod.sync_dir) as sync:
+                mod.publish_noreplace(source, destination)
+                self.assertEqual(sync.call_args_list, [mock.call(base), mock.call(stage)])
+            self.assertTrue(destination.is_dir())
+            self.assertFalse(source.exists())
 
     def test_foreign_unsealed_tree(self):
         with tempfile.TemporaryDirectory() as tmp:

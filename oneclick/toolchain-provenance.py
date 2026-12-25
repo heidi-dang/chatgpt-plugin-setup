@@ -72,6 +72,8 @@ def publish_noreplace(source, target):
             raise FileExistsError(code, "toolchain destination already exists", str(target))
         raise OSError(code, os.strerror(code), str(target))
     sync_dir(target.parent)
+    if source.parent != target.parent:
+        sync_dir(source.parent)
 
 
 def seal(root, approved, uid):
