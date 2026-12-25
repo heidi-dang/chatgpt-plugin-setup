@@ -7,7 +7,7 @@ mkdir -p "$tmp/release/computer/.venv/bin" "$tmp/release/plugin/dist/server"
 touch "$tmp/release/build-complete" "$tmp/release/plugin/dist/server/index.js"
 touch "$tmp/release/computer/.venv/bin/cptr"
 chmod +x "$tmp/release/computer/.venv/bin/cptr"
-bash "$base/oneclick/render-services.sh" "$tmp/release" "$tmp/units"
+GITHUB_ACTIONS=true CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$(command -v node)" bash "$base/oneclick/render-services.sh" "$tmp/release" "$tmp/units"
 grep -q '127.0.0.1 --port 8000' "$tmp/units/cptr-backend.service"
 grep -q 'User=cptr' "$tmp/units/cptr-mcp.service"
 if bash "$base/oneclick/render-services.sh" "$tmp/release" "$tmp/units"; then exit 1; fi
