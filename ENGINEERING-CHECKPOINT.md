@@ -1,10 +1,32 @@
 # CPTR V1 engineering checkpoint
 
-Baseline: f43c6cb8ca3aedc99ae3fbdad146fa023f9bb508, feat/oneclick-v1.
-Resolve current HEAD with git rev-parse HEAD before resuming.
-Existing bootstrap run 51787485960 passed at baseline; runtime run 51787485950 has a failed job 160100886216. Inspect logs before remediation.
-Run offline checks: bash tests/development-checks.sh (unprivileged).
-Host integration and official tunnel download remain separate mandatory CI steps.
-Evidence is revision-specific; never reuse a passing result after relevant changes.
-Outstanding: unified provisioning, trusted toolchain, sandbox, authenticated tunnel, Workbench persistence, backup/restore and upgrade/rollback.
-No production deployment, main changes, additional spending or scheduled automation authorized.
+Development-qualified baseline: e1fac7e057a24fad33dada9851d0e4defe3c6851, feat/oneclick-v1.
+Tree: 6fb44f641b35d19d1e508ca0a344301321f20993.
+Resolve current HEAD and worktree fingerprint before resuming; this evidence applies to the baseline, not subsequent source changes.
+
+## Verified development evidence
+- OneClick bootstrap checks: run 51801221289, Ubuntu 22.04 and 24.04 passed.
+- Cross-repository development build: run 51801221228, jobs 160144662941 and 160144663352 passed.
+- Both jobs: 313 plugin tests and five real backend bootstrap integration tests passed; two installations succeeded, authenticated MCP discovery passed, backend and MCP active. No boot enablement or tunnel activation.
+- Replit reported PYTHONDONTWRITEBYTECODE=1 bash tests/development-checks.sh exit 0, five shell suites and 43 Python tests; clean isolated checkout. This is agent-reported evidence.
+- Prior exit 65: root-owned .prepare.lock mode 0666; corrected to 0600 with ownership/inode checks.
+- Nonblocking warnings: first MCP readiness probe failed then succeeded; Ubuntu 22.04 snapd RestartMode warning; checkout action Node 20 deprecation.
+
+## Open pre-production findings
+- PRE-01: bootstrap-development.sh refuses existing /opt/cptr-toolchain when host journal absent. Interruption after install-toolchain.sh publication and before host journal creation cannot automatically resume. Do not delete or adopt an unverified toolchain. Design durable digest-bound toolchain publication/recovery and regression tests.
+- PRE-02: journal-present branch resumes host provisioning without checking requested toolchain version/digests. Require validated provenance and fail closed on mismatch.
+- PRE-03: probe-mcp.py suppresses exception classification. Investigate startup timing using sanitized error categories, retain authentication checks and bounded retries.
+- PRE-04: real VPS interruption, reboot, backup/restore, upgrade/rollback, sandbox, public OAuth/tunnel, Workbench persistence and live clients remain unqualified. Follow VERIFICATION.md; no production certification from CI alone.
+
+## Fresh disposable Ubuntu VPS acceptance protocol (not executed)
+1. Obtain explicit target/access approval for an existing isolated Ubuntu 22.04 or 24.04 VM; no purchase. Inventory OS, architecture, disk, clock, services, ports, existing data, source tuple, trusted digests and clean worktree. Stop on foreign resources. Capture sanitized evidence.
+2. Run unprivileged bash tests/development-checks.sh; verify exact-SHA bootstrap and full-build workflows. Stage trusted root-owned installer source. Follow install.sh help and pinned release/toolchain instructions; never paste credentials into chat.
+3. Exercise fresh bootstrap and final-path build/install; repeat install before activation. Record journal phase, ownership/modes, token inode and database identity without printing token or hash. Verify no duplicate identity or units. On separate disposable fixtures interrupt after toolchain publication, account/directory publication, token staging and unit publication; resume only through validated supported paths. PRE-01/PRE-02 must be closed before claiming whole-bootstrap recovery.
+4. Run sudo bash oneclick/qualify-local.sh --qualify-local; check systemctl is-active cptr-backend.service cptr-mcp.service and authenticated discovery; inspect sanitized journal diagnostics. Verify loopback binding and unauthorized request rejection. Do not activate tunnel or enable services at boot under current approval.
+5. Reboot test requires explicit disposable-host access and approved boot enablement procedure; capture before/after unit state, persistent identity, data and Workbench state. Existing local qualification intentionally does not enable boot persistence. Do not claim automatic restart until tested.
+6. Back up consistent SQLite data and matching encryption/signing keys using secure storage; restore only to isolated destination, verify identity and integrity. Rehearse rollback to independently qualified compatible tuple, stop test services, restore approved configuration, requalify; no guessed down-migrations, credential rotation or deletion of user data. Capture RPO/RTO observations, not estimates presented as results.
+7. Public canary OAuth/DCR/PKCE, tunnel, actual ChatGPT desktop/iOS and optional extension require separate scoped authorization and evidence per VERIFICATION.md. Keep production traffic unchanged.
+8. Record exact commands, exit codes, revisions, environment, sanitized output and PASS/FAIL/BLOCKED for each gate. No merge, production deployment, spending, secret disclosure or scheduled automation authorized.
+
+## Resume
+Implement PRE-01/PRE-02 with durable ownership/provenance and interruption/conflict regressions; investigate PRE-03 without weakening readiness. Run bash tests/development-checks.sh and both mandatory exact-SHA workflows. Replit Free Mode testing only. Real VPS access is not established; do not claim operational tests ran.
