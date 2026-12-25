@@ -29,4 +29,4 @@ if not re.fullmatch(rb"CPTR_API_TOKEN=[A-Za-z0-9_-]{64}\n",os.read(fd,256)): rai
 else
   runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data "$release/computer/.venv/bin/python" -m cptr.oneclick_bootstrap --fresh --output "$token"
 fi
-echo 'Fresh backend identity initialized; configuration installation remains transactional.'
+echo 'Backend identity initialized or validated; configuration installation remains transactional.'
