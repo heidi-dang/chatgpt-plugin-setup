@@ -46,5 +46,9 @@ if [[ "${1:-}" == --acquire-toolchain ]]; then
   shift
   exec bash "$base/oneclick/acquire-toolchain.sh" "$@"
 fi
+if [[ "${1:-}" == --bootstrap-development ]]; then
+  shift
+  exec bash "$base/oneclick/bootstrap-development.sh" "$@"
+fi
 echo 'Installation blocked: no signed, qualified zero-domain release tuple yet.' >&2
 exit 78
