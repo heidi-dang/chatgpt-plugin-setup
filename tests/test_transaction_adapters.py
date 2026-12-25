@@ -78,5 +78,59 @@ class AdapterTests(unittest.TestCase):
             adapter.install(self.root, self.root / "state")
         self.assert_unpublished()
 
+class ResumeAdapterTests(unittest.TestCase):
+    def test_host_resume_order(self):
+        from unittest.mock import Mock, call
+        host = Mock()
+        host.has_journal.return_value = True
+        self.assertEqual(adapter.HostResumeAdapter(host).resume(), "verified")
+        self.assertEqual(host.mock_calls, [call.has_journal(), call.provision(resume=True), call.verify()])
+
+    def test_host_missing_journal(self):
+        from unittest.mock import Mock
+        host = Mock()
+        host.has_journal.return_value = False
+        with self.assertRaises(ValueError):
+            adapter.HostResumeAdapter(host).resume()
+        host.provision.assert_not_called()
+
+    def test_host_resume_failure_propagates(self):
+        from unittest.mock import Mock
+        host = Mock()
+        host.provision.side_effect = OSError("fixture")
+        with self.assertRaises(OSError):
+            adapter.HostResumeAdapter(host).resume()
+        host.verify.assert_not_called()
+
+    def test_database_missing_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                adapter.DatabaseResumeAdapter(tmp, "snapshot.db").resume()
+
+    def test_database_invalid_snapshot_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "snapshot.db"
+            p.write_bytes(b"invalid fixture")
+            p.chmod(0o600)
+            with self.assertRaises(adapter.sqlite3.Error):
+                adapter.DatabaseResumeAdapter(tmp, p.name).resume()
+            self.assertEqual(p.read_bytes(), b"invalid fixture")
+
+    def test_database_valid_snapshot_read_only(self):
+        import runpy
+        contract = runpy.run_path(str(SCRIPT.with_name("sqlite-restore.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "snapshot.db"
+            with adapter.sqlite3.connect(p) as db:
+                db.execute("CREATE TABLE alembic_version(version_num TEXT)")
+                db.execute("INSERT INTO alembic_version VALUES (?)", (contract["REVISION"],))
+                for name, columns in contract["REQUIRED"].items():
+                    db.execute("CREATE TABLE " + name + "(" + ",".join(sorted(columns)) + ")")
+            db.close()
+            p.chmod(0o600)
+            before = p.read_bytes()
+            self.assertEqual(adapter.DatabaseResumeAdapter(tmp, p.name).resume(), "verified")
+            self.assertEqual(p.read_bytes(), before)
+
 if __name__ == "__main__":
     unittest.main()

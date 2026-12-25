@@ -4,6 +4,8 @@ import importlib.util
 import os
 from pathlib import Path
 import stat
+import sqlite3
+import runpy
 
 spec = importlib.util.spec_from_file_location("coordinator", Path(__file__).with_name("transaction-coordinator.py"))
 mod = importlib.util.module_from_spec(spec)
@@ -33,6 +35,61 @@ def install(root, bundle):
 
 def recover(root):
     return mod.Coordinator(root, NAMES).recover()
+
+class HostResumeAdapter:
+    """Delegate only explicit resume and verification to the existing provisioner.
+    Never compensate accounts or directories. Caller supplies the provisioner.
+    """
+    def __init__(self, provisioner):
+        self.provisioner = provisioner
+
+    def resume(self):
+        if not self.provisioner.has_journal():
+            raise ValueError("Existing host journal required")
+        self.provisioner.provision(resume=True)
+        self.provisioner.verify()
+        return "verified"
+
+    def verify(self):
+        self.provisioner.verify()
+        return "verified"
+
+
+class DatabaseResumeAdapter:
+    """Read-only qualification of an already published isolated snapshot.
+    Missing or ambiguous publications require explicit operator inspection.
+    """
+    def __init__(self, workspace, name):
+        self.workspace = Path(workspace).absolute()
+        if not mod.rb.NAME_RE.fullmatch(name):
+            raise ValueError("Invalid snapshot name")
+        self.path = self.workspace / name
+        if os.geteuid() == 0:
+            raise ValueError("Non-root isolated snapshot required")
+        mod.rb.inspect_directory(self.workspace, os.geteuid())
+        if self.workspace.resolve().is_relative_to(Path("/var/lib/cptr")):
+            raise ValueError("Live CPTR directory prohibited")
+        self.binding = mod.rb.identity(self.workspace.lstat())
+
+    def resume(self):
+        mod.rb.inspect_directory(self.workspace, os.geteuid())
+        if mod.rb.identity(self.workspace.lstat()) != self.binding:
+            raise ValueError("Snapshot directory changed")
+        info = self.path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise ValueError("Untrusted snapshot")
+        if set(self.workspace.iterdir()) != {self.path}:
+            raise ValueError("Ambiguous snapshot directory")
+        validate = runpy.run_path(str(Path(__file__).with_name("sqlite-restore.py")))["validate"]
+        with __import__("contextlib").closing(sqlite3.connect(self.path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise ValueError("Snapshot integrity failure")
+            validate(db)
+        if mod.rb.identity(self.path.lstat()) != mod.rb.identity(info):
+            raise ValueError("Snapshot changed")
+        return "verified"
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
