@@ -158,3 +158,9 @@ Verified implementation d228f394d3bb681c70fd998d5caf6b339aae3aa3, tree 2d79a26fb
 
 ## Batch C1 recovery completeness correction (supersedes preceding candidate counts)
 - Add explicit roll-forward of durable `committing` phase, committed staging cleanup, and fail-closed verification of committed target identity/content. Recovery command `--recover` chooses rollback for precommit states and commit completion for durable commit intent. Four additional offline regressions bring C1 total to 18, executed locally under unprivileged `nobody`: 18 OK. Exact-SHA CI pending for this correction. Prior implementation 5c11e51150a0fa67299b1bc42431501ab9300998 passed bootstrap checks on both Ubuntu versions but is superseded; cross-build from that SHA may still be running. No live operation or merge authorised.
+
+## Batch C1 acceptance — isolated rollback journal scope closed
+- Tested implementation: fe67dc641109ba00b5bf7af941769bc69823193c. Bootstrap run 51827109432 completed success on Ubuntu 22.04 (job 160227161992) and 24.04 (job 160227161601); both logs explicitly report 18 rollback journal tests OK (36 executions).
+- Cross-build run 51827109366 completed success on Ubuntu 22.04 (job 160227161467) and 24.04 (job 160227161011). Both logs confirm genuine pinned backend SQLite backup/restore round trip and local qualification without boot enablement or tunnel activation.
+- Main verified at b31cb744e6604596ecc48a353b5de3bd1ee18de6 before evidence-only commit. No remediation required by these CI results. Acceptance applies only to the documented isolated C1 primitive; C2 orchestration, multi-resource/host rollback, hostile same-UID races and physical power-loss qualification remain outside this closure. No merge, deployment or live data changes authorized.
+- This documentation-only commit records implementation-SHA evidence; its own CI is separate and not yet verified.
