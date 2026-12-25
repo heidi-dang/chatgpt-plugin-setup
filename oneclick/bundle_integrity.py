@@ -1,0 +1,71 @@
+"""Durable integrity record for an inactive local qualification bundle."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+FILES = ("backend.env", "mcp.env", "STATUS", "tunnel.zip", "tunnel-client",
+         "units/cptr-backend.service", "units/cptr-mcp.service")
+RECORD = "integrity.json"
+
+def snapshot(release, bundle, uid):
+    entries = {}
+    for path in (bundle, *bundle.rglob("*")):
+        info = path.lstat()
+        if info.st_uid != uid or info.st_mode & 0o022:
+            raise ValueError("Unsafe bundle ownership or mode")
+        if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            raise ValueError("Unsafe bundle entry")
+        if path == bundle or path == bundle / RECORD:
+            continue
+        name = path.relative_to(bundle).as_posix()
+        if stat.S_ISDIR(info.st_mode):
+            if name != "units":
+                raise ValueError("Unexpected bundle directory")
+            continue
+        with path.open("rb") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024*1024), b""):
+                digest.update(block)
+            os.fsync(stream.fileno())
+        entries[name] = {"sha256": digest.hexdigest(), "mode": stat.S_IMODE(info.st_mode)}
+    if set(entries) != set(FILES):
+        raise ValueError("Incomplete or unexpected bundle contents")
+    return {"version": 1, "release": str(release.resolve()),
+            "build": hashlib.sha256((release/"build-complete").read_bytes()).hexdigest(),
+            "files": entries}
+
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+def seal(release, bundle, uid=None):
+    record = snapshot(release, bundle, os.getuid() if uid is None else uid)
+    with (bundle/RECORD).open("x") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump(record, stream, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    sync_dir(bundle/"units")
+    sync_dir(bundle)
+
+def verify(release, bundle, uid=0):
+    actual = snapshot(release, bundle, uid)
+    record = bundle/RECORD
+    if stat.S_IMODE(record.lstat().st_mode) != 0o600:
+        raise ValueError("Unsafe integrity record")
+    if json.loads(record.read_text()) != actual:
+        raise ValueError("Bundle integrity mismatch")
+
+if __name__ == "__main__":
+    if sys.argv[1] == "seal":
+        seal(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1] == "sync":
+        sync_dir(Path(sys.argv[2]))
+    else:
+        raise SystemExit(64)

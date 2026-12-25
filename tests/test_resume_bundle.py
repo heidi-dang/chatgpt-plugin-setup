@@ -19,7 +19,17 @@ class ResumeTests(unittest.TestCase):
             env.write_bytes(token.read_bytes())
             env.chmod(0o600)
             for name, path in (("cptr-backend","computer/.venv/bin/cptr"),("cptr-mcp","plugin/dist/server/index.js")):
-                (bundle/"units"/(name+".service")).write_text(str(release/path))
+                node = "/opt/cptr-toolchain/bin/node" if Path("/opt/cptr-toolchain/bin/node").is_file() else "/usr/bin/node"
+                command = str(release/path)+" run --host 127.0.0.1 --port 8000 --headless" if name == "cptr-backend" else node+" "+str(release/path)
+                (bundle/"units"/(name+".service")).write_text("ExecStart="+command+"\n")
+            (release/"build-complete").write_text("fixture")
+            for name in ("backend.env","STATUS","tunnel.zip","tunnel-client"):
+                (bundle/name).write_text("fixture")
+            mod.integrity.seal(release, bundle)
+            (bundle/"STATUS").write_text("changed")
+            with self.assertRaises(ValueError):
+                mod.validate(release, token, os.getuid())
+            (bundle/"STATUS").write_text("fixture")
             mod.validate(release, token, os.getuid())
             token.write_bytes(b"CPTR_API_TOKEN="+b"b"*64+b"\n")
             with self.assertRaises(ValueError):

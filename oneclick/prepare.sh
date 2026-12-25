@@ -14,7 +14,8 @@ parent="$(realpath -e "$(dirname "$3")")"
 name="$(basename "$3")"
 [[ "$name" =~ ^[a-zA-Z0-9_-]+$ && -O "$parent" ]] || exit 65
 umask 077
-exec 9>"$parent/.prepare.lock"
+[[ ! -L "$parent/.prepare.lock" ]] || exit 65
+exec 9>>"$parent/.prepare.lock"
 flock -n 9 || exit 75
 dest="$parent/$name"
 [[ ! -e "$dest" && ! -L "$dest" ]] || exit 73
@@ -37,6 +38,8 @@ else
 fi
 python3 "$base/extract-tunnel.py" "$tmp/tunnel.zip" "$tmp/tunnel-client"
 printf '%s\n' 'UNQUALIFIED: runtime authorization and sandbox checks required' > "$tmp/STATUS"
+python3 "$base/bundle_integrity.py" seal "$release" "$tmp"
 mv -T --no-clobber -- "$tmp" "$dest"
 [[ ! -d "$tmp" ]] || exit 73
+python3 "$base/bundle_integrity.py" sync "$parent"
 echo "Prepared bundle: $dest (not activated)"
