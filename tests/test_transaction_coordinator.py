@@ -45,5 +45,88 @@ add("global:applying", "rolled-back")
 add("global:commit", "committed")
 add("global:committed", "committed")
 
+class BoundaryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for p in ("state", "destination", "state/child-0", "state/child-1"):
+            (self.root / p).mkdir(mode=0o700)
+
+    def tx(self, fault=None):
+        return mod.Coordinator(self.root, ("a", "b"), fault)
+
+    def interrupt(self):
+        def fault(point):
+            if point == "1:after_publish":
+                raise Crash(point)
+        with self.assertRaises(Crash):
+            self.tx(fault).begin({"a": b"A", "b": b"B"})
+
+    def test_independent_child_commit_blocked(self):
+        self.interrupt()
+        with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):
+            mod.rb.Transaction(self.root / "state/child-0", self.root / "destination", "a").commit()
+        self.assertEqual(self.tx().recover(), "rolled-back")
+
+    def test_independent_child_rollback_blocked(self):
+        self.interrupt()
+        with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):
+            self.tx().children[0].rollback()
+
+    def test_concurrent_recovery_blocked(self):
+        with self.tx().locked():
+            with self.assertRaises(BlockingIOError):
+                self.tx().recover()
+
+    def test_foreign_target_preserved(self):
+        self.interrupt()
+        target = self.root / "destination/b"
+        target.write_bytes(b"foreign")
+        with self.assertRaises(mod.rb.RollbackError):
+            self.tx().recover()
+        self.assertEqual(target.read_bytes(), b"foreign")
+
+    def test_preexisting_target_preserved(self):
+        target = self.root / "destination/a"
+        target.write_bytes(b"foreign")
+        with self.assertRaises(mod.rb.RollbackError):
+            self.tx().begin({"a": b"A", "b": b"B"})
+        self.assertEqual(target.read_bytes(), b"foreign")
+
+    def test_rollback_interruption(self):
+        self.interrupt()
+        def fault(point):
+            if point == "1:after_target_removal":
+                raise Crash(point)
+        with self.assertRaises(Crash):
+            self.tx(fault).recover()
+        self.assertEqual(self.tx().recover(), "rolled-back")
+
+    def test_rollback_intent_interruption(self):
+        self.interrupt()
+        def fault(point):
+            if point == "global:rollback":
+                raise Crash(point)
+        with self.assertRaises(Crash):
+            self.tx(fault).recover()
+        self.assertEqual(self.tx().recover(), "rolled-back")
+
+    def test_wrong_manifest_rejected(self):
+        self.interrupt()
+        with self.assertRaises(mod.rb.RollbackError):
+            mod.Coordinator(self.root, ("b", "a")).recover()
+
+    def test_empty_recovery(self):
+        self.assertEqual(self.tx().recover(), "none")
+
+    def test_duplicate_names_rejected(self):
+        with self.assertRaises(mod.rb.RollbackError):
+            mod.Coordinator(self.root, ("a", "a"))
+
+    def test_invalid_payload_rejected(self):
+        with self.assertRaises(mod.rb.RollbackError):
+            self.tx().begin({"a": b"A", "b": "B"})
+
 if __name__ == "__main__":
     unittest.main()

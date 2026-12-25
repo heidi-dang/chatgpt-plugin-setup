@@ -62,7 +62,7 @@ def check_identity(value):
 class Transaction:
     """Private one-file publication; recovery never modifies an unowned target."""
 
-    def __init__(self, state, target_dir, name, *, fault=None):
+    def __init__(self, state, target_dir, name, *, fault=None, parent_guard=None):
         self.state = Path(os.path.abspath(state))
         self.target_dir = Path(os.path.abspath(target_dir))
         self.name = name
@@ -81,9 +81,13 @@ class Transaction:
         self.journal = self.state / JOURNAL
         self.lock = self.state / LOCK
         self.doc = None
+        self.parent_guard = parent_guard
 
     @contextlib.contextmanager
     def locked(self):
+        if self.state.name.startswith('child-') and (self.state.parent / 'coordinator.json').exists():
+            if self.parent_guard is None or not self.parent_guard():
+                raise RollbackError('Parent coordinator authorization required')
         fd = os.open(self.lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             info = os.fstat(fd)

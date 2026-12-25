@@ -27,8 +27,10 @@ class Coordinator:
         self.dest = self.root / "destination"
         self.guard = rb.Transaction(self.state, self.dest, "coordinator")
         self.path = self.state / "coordinator.json"
+        self.active = False
         self.children = [rb.Transaction(self.state / ("child-" + str(i)), self.dest, n,
-                         fault=lambda point, i=i: self.fault(str(i) + ":" + point))
+                         fault=lambda point, i=i: self.fault(str(i) + ":" + point),
+                         parent_guard=lambda: self.active)
                          for i, n in enumerate(self.names)]
         self.binding = {"root": rb.identity(self.root.lstat()), "guard": self.guard.binding,
                         "children": [c.binding for c in self.children]}
@@ -72,10 +74,19 @@ class Coordinator:
         rb.sync_directory(self.state)
         self.fault("global:" + phase)
 
+    @__import__('contextlib').contextmanager
+    def locked(self):
+        with self.guard.locked():
+            self.active = True
+            try:
+                yield
+            finally:
+                self.active = False
+
     def begin(self, payloads):
         if set(payloads) != set(self.names) or any(not isinstance(v, bytes) for v in payloads.values()):
             raise rb.RollbackError("Invalid payload manifest")
-        with self.guard.locked():
+        with self.locked():
             if self.read() is not None or any(c.read() is not None or os.path.lexists(c.target) for c in self.children):
                 raise rb.RollbackError("Workspace already used")
             self.save("applying")
@@ -103,6 +114,7 @@ class Coordinator:
             self.save("rolled-back")
             return "rolled-back"
         if phase in ("commit", "committed"):
+            rb.sync_directory(self.state)
             for c in self.children:
                 c.commit()
             if phase == "commit":
@@ -111,5 +123,5 @@ class Coordinator:
         return phase
 
     def recover(self):
-        with self.guard.locked():
+        with self.locked():
             return self._recover()
