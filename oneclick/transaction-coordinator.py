@@ -115,6 +115,9 @@ class Coordinator:
                 c.rollback()
             self.save("rolled-back")
             return "rolled-back"
+        if phase == "rolled-back":
+            rb.sync_directory(self.state)
+            return phase
         if phase in ("commit", "committed"):
             rb.sync_directory(self.state)
             for c in self.children:
