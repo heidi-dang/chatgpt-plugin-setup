@@ -94,7 +94,37 @@ reject install_fixture "$n"
 test "$(stat -c '%u:%a' /opt/cptr-toolchain/.cptr-provenance.json)" = 0:600
 # Simulate post-publication interruption by starting a fresh verification process.
 verify "$n"
+# Exercise actual bootstrap dispatch against isolated, explicitly mocked host
+# provisioning boundaries. No real account or package mutations are permitted.
+mkdir "$tmp/bootstrap"
+cp "$base/oneclick/bootstrap-development.sh" "$base/oneclick/toolchain-provenance.py" "$tmp/bootstrap/"
+cat >"$tmp/bootstrap/host-provision-transaction.py" <<'PY'
+import pathlib, sys
+assert sys.argv[1:] == ["--has-journal"]
+sys.exit(0 if pathlib.Path(__file__).with_name("journal").exists() else 1)
+PY
+cat >"$tmp/bootstrap/provision-host.sh" <<'HOST'
+#!/bin/bash
+set -eu
+printf '%s\n' "$1" >> "$(dirname "$0")/dispatch"
+HOST
+cat >"$tmp/bootstrap/provision-dependencies.sh" <<'DEPS'
+#!/bin/bash
+set -eu
+test "$1" = --fresh-development-host
+DEPS
+printf '#!/bin/bash\nexit 99\n' >"$tmp/bootstrap/acquire-toolchain.sh"
+# Journal path exercises resume without real host mutation.
+touch "$tmp/bootstrap/journal"
+bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$n" "$u"
+test "$(cat "$tmp/bootstrap/dispatch")" = --resume-host-provisioning
+reject bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$bad" "$u"
+reject bash "$tmp/bootstrap/bootstrap-development.sh" 22.2.0 "$n" "$u"
+test "$(wc -l < "$tmp/bootstrap/dispatch")" -eq 1
+echo 'Bootstrap resume dispatch and digest/version rejection passed (mocked host boundary)'
 printf '\n# tampered\n' >> /opt/cptr-toolchain/bin/node
 reject verify "$n"
+reject bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$n" "$u"
+test "$(wc -l < "$tmp/bootstrap/dispatch")" -eq 1
 echo 'Privileged synthetic archive publication, lock exclusion and provenance checks passed'
 INNER

@@ -45,3 +45,6 @@ Toolchain provenance and resume changes introduced; exact-SHA testing pending. C
 
 ## Privileged integration follow-up
 At 0a146ce4 all four CI jobs passed (bootstrap 51803871445, integration 51803871459). Synthetic archive publication exercised in private mount namespace on both Ubuntu versions. Added SIGKILL boundary tests and bounded lock fixture; new exact-SHA results pending. Full bootstrap resume and vendor archive qualification remain open.
+
+## Recovery gate follow-up
+3848d510: both bootstrap jobs 160156455234 and 160156455457 passed actual SIGKILL boundary tests. Full build still running at observation. Added actual bootstrap resume dispatch with mocked host journal/provisioning boundary, digest/version/tampering rejection; not equivalent to full real-host resume. New CI pending.
