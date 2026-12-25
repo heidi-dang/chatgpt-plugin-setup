@@ -203,5 +203,25 @@ class RollbackTests(unittest.TestCase):
             self.make().rollback()
 
 
+class CleanupSyncTests(unittest.TestCase):
+    setUp = RollbackTests.setUp
+    make = RollbackTests.make
+    def test_commit_unlink_sync_retry(self):
+        from unittest.mock import patch
+        tx = self.make()
+        tx.begin(b"payload", defer_commit=True)
+        original = MOD.sync_directory
+        def fail(path):
+            if path == self.state and not list(self.state.glob("payload-*")):
+                raise OSError("post-unlink sync")
+            original(path)
+        with patch.object(MOD, "sync_directory", side_effect=fail):
+            with self.assertRaisesRegex(OSError, "post-unlink"):
+                self.make().commit()
+        self.assertEqual(self.make().read()["phase"], "committed")
+        self.assertEqual(self.make().recover(), "committed")
+        self.assertEqual((self.dest / "artifact.txt").read_bytes(), b"payload")
+        self.assertEqual(list(self.state.glob("payload-*")), [])
+
 if __name__ == "__main__":
     unittest.main()

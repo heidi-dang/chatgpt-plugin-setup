@@ -27,6 +27,11 @@ class CoordinatorTests(unittest.TestCase):
             tx = mod.Coordinator(root, ("a", "b"))
             self.assertEqual(tx.recover(), expected)
             self.assertEqual(tx.recover(), expected)
+            for child in tx.children:
+                self.assertEqual(list(child.state.glob("payload-*")), [])
+                doc = child.read()
+                if doc is not None:
+                    self.assertEqual(doc["phase"], expected)
             for n, data in (("a", b"A"), ("b", b"B")):
                 target = root / "destination" / n
                 if expected == "committed":
