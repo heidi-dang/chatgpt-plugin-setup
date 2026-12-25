@@ -1,0 +1,28 @@
+name: Cross-repository development build
+on:
+  push:
+    branches: ['feat/oneclick-v1']
+    paths: ['oneclick/releases.env', 'oneclick/build-release.sh', '.github/workflows/full-build.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify build prerequisites
+        run: |
+          node --version
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+          python3 -m venv "$RUNNER_TEMP/build-tools"
+          "$RUNNER_TEMP/build-tools/bin/pip" install 'uv==0.12.10'
+          echo "$RUNNER_TEMP/build-tools/bin" >> "$GITHUB_PATH"
+      - name: Build and test pinned source tuple
+        run: |
+          bash oneclick/build-release.sh "$RUNNER_TEMP/cptr-release" oneclick/releases.env
+          test -s "$RUNNER_TEMP/cptr-release/build-complete"
+          test -x "$RUNNER_TEMP/cptr-release/computer/.venv/bin/cptr"
+          test -f "$RUNNER_TEMP/cptr-release/plugin/dist/server/index.js"
