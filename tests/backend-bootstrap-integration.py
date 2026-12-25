@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,7 +18,12 @@ TOKEN_A = "A" * 64
 TOKEN_B = "B" * 64
 INSPECT_IDENTITY = r"""
 import asyncio
+import hashlib
 import json
+import os
+from pathlib import Path
+import re
+import sys
 from sqlalchemy import select
 from cptr.models import ControlApiKey, User
 from cptr.models.users import Auth
@@ -27,12 +34,22 @@ async def inspect():
         users = (await db.scalars(select(User))).all()
         auths = (await db.scalars(select(Auth))).all()
         keys = (await db.scalars(select(ControlApiKey))).all()
+    token_path = Path(os.environ["CPTR_DATA_DIR"]) / "oneclick-bootstrap.env"
+    token_file = token_path.read_bytes() if token_path.exists() else b""
+    match = re.fullmatch(rb"CPTR_API_TOKEN=([A-Za-z0-9_-]{64})\n", token_file)
+    expected_token = sys.argv[1] if len(sys.argv) > 1 else (
+        match.group(1).decode("ascii") if match else ""
+    )
+    expected_hash = hashlib.sha256(expected_token.encode("ascii")).hexdigest() if expected_token else None
     return {
         "users": sorted((row.id, row.role) for row in users),
         "auths": sorted((row.username, row.user_id) for row in auths),
         "keys": sorted(
             (row.id, row.user_id, row.name, tuple(sorted(row.scopes)))
             for row in keys
+        ),
+        "key_matches_expected_token": bool(
+            expected_hash and any(row.key_hash == expected_hash for row in keys)
         ),
     }
 
@@ -110,9 +127,14 @@ class BackendBootstrapIntegration(unittest.TestCase):
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         return env
 
-    def identity_snapshot(self, data_dir: Path) -> dict[str, object]:
+    def identity_snapshot(
+        self, data_dir: Path, expected_token: str | None = None
+    ) -> dict[str, object]:
+        command = [str(self.python), "-c", INSPECT_IDENTITY]
+        if expected_token is not None:
+            command.append(expected_token)
         result = subprocess.run(
-            [str(self.python), "-c", INSPECT_IDENTITY],
+            command,
             env=self.backend_env(data_dir),
             capture_output=True,
             text=True,
@@ -147,6 +169,7 @@ class BackendBootstrapIntegration(unittest.TestCase):
         self.assertEqual(token_path.read_bytes(), token_before)
         self.assertEqual(token_path.stat().st_ino, inode_before)
         self.assertEqual(self.identity_snapshot(data_dir), identity_before)
+        self.assertTrue(identity_before["key_matches_expected_token"])
         self.assertEqual(len(identity_before["users"]), 1)
         self.assertEqual(identity_before["auths"], [["cptr-oneclick", identity_before["users"][0][0]]])
         self.assertEqual(len(identity_before["keys"]), 1)
@@ -170,7 +193,15 @@ class BackendBootstrapIntegration(unittest.TestCase):
         self.assertIn("Invalid staged credential", result.stderr)
         self.assertEqual(token_path.read_bytes(), malformed)
         identity = self.identity_snapshot(data_dir)
-        self.assertEqual(identity, {"auths": [], "keys": [], "users": []})
+        self.assertEqual(
+            identity,
+            {
+                "auths": [],
+                "key_matches_expected_token": False,
+                "keys": [],
+                "users": [],
+            },
+        )
 
     def test_unsafe_credential_mode_fails_without_replacement(self) -> None:
         data_dir = self.new_data_dir("unsafe-token-mode")
@@ -184,12 +215,24 @@ class BackendBootstrapIntegration(unittest.TestCase):
         self.assertIn("Unsafe credential file", result.stderr)
         self.assertEqual(token_path.read_bytes(), token)
         self.assertEqual(token_path.stat().st_mode & 0o777, 0o640)
-        self.assertEqual(self.identity_snapshot(data_dir), {"auths": [], "keys": [], "users": []})
+        self.assertEqual(
+            self.identity_snapshot(data_dir),
+            {
+                "auths": [],
+                "key_matches_expected_token": False,
+                "keys": [],
+                "users": [],
+            },
+        )
 
     def test_database_credential_mismatch_fails_closed_without_rotation(self) -> None:
         data_dir = self.new_data_dir("db-mismatch")
         self.assert_bootstrap_succeeded(self.bootstrap(data_dir))
-        identity_before = self.identity_snapshot(data_dir)
+        original_token = (
+            (data_dir / "oneclick-bootstrap.env").read_text("ascii").strip().split("=", 1)[1]
+        )
+        identity_before = self.identity_snapshot(data_dir, original_token)
+        self.assertTrue(identity_before["key_matches_expected_token"])
 
         token_path = data_dir / "oneclick-bootstrap.env"
         mismatched_token = self.write_token(token_path, TOKEN_B)
@@ -201,7 +244,8 @@ class BackendBootstrapIntegration(unittest.TestCase):
         self.assertIn("Existing identity cannot be recovered with staged credential", result.stderr)
         self.assertEqual(token_path.read_bytes(), mismatched_token)
         self.assertEqual(token_path.stat().st_ino, inode_before)
-        self.assertEqual(self.identity_snapshot(data_dir), identity_before)
+        self.assertFalse(self.identity_snapshot(data_dir)["key_matches_expected_token"])
+        self.assertEqual(self.identity_snapshot(data_dir, original_token), identity_before)
 
     def test_interruption_after_token_staging_resumes_same_identity(self) -> None:
         data_dir = self.new_data_dir("interrupted-after-token")
@@ -221,6 +265,7 @@ class BackendBootstrapIntegration(unittest.TestCase):
         self.assertEqual(token_path.read_bytes(), staged_token)
         self.assertEqual(token_path.stat().st_ino, inode_after_resume)
         self.assertEqual(self.identity_snapshot(data_dir), identity_after_resume)
+        self.assertTrue(identity_after_resume["key_matches_expected_token"])
         self.assertEqual(len(identity_after_resume["users"]), 1)
         self.assertEqual(len(identity_after_resume["auths"]), 1)
         self.assertEqual(len(identity_after_resume["keys"]), 1)
