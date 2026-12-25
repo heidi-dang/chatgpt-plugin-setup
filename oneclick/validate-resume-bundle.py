@@ -28,7 +28,11 @@ def validate(release, token, uid=0):
         raise ValueError("Recovery credential mismatch")
     node = ("/opt/cptr-toolchain/bin/node" if pathlib.Path("/opt/cptr-toolchain/bin/node").is_file() else "/usr/bin/node")
     if os.environ.get("CPTR_ONECLICK_CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true":
-        node = os.environ.get("CPTR_NODE_RUNTIME") or node
+        candidate = os.environ.get("CPTR_NODE_RUNTIME")
+        if candidate:
+            if not pathlib.Path(candidate).is_absolute() or not os.access(candidate, os.X_OK):
+                raise ValueError("Invalid CI Node runtime")
+            node = candidate
     for name, executable in (("cptr-backend", "computer/.venv/bin/cptr"), ("cptr-mcp", "plugin/dist/server/index.js")):
         unit = (bundle / "units" / (name + ".service")).read_text()
         expected = ("ExecStart=" + str(release / executable) + " run --host 127.0.0.1 --port 8000 --headless" if name == "cptr-backend" else "ExecStart=" + node + " " + str(release / executable))
