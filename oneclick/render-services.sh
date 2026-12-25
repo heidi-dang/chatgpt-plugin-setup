@@ -9,6 +9,9 @@ release="$(realpath -e -- "$1")"
 node=/usr/bin/node
 if [[ -x /opt/cptr-toolchain/bin/node ]]; then
   node=/opt/cptr-toolchain/bin/node
+elif [[ ! -x "$node" ]]; then
+  echo "No qualified Node runtime at /opt/cptr-toolchain/bin/node or /usr/bin/node" >&2
+  exit 69
 fi
 umask 077
 mkdir -m 0700 -- "$2"
