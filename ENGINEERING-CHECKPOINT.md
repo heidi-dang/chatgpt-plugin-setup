@@ -95,3 +95,6 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 
 ## Replit qualification harness
 - 41337fe21f14d60395819de00c44d8a4136a5499: bootstrap 51814297061 and full build 51814297069 passed both OS; logs verified persistent fsync rejection twice and successful retry, 1494 backend tests, 313 plugin tests, authenticated MCP and local qualification per OS. Added non-mutating Replit offline harness with explicit incomplete exit 78. No Replit execution; privileged and live gates remain open.
+
+## Qualification harness regression
+- Baseline 93cb63bee31d4a9fca21070b3c3b76cf92222b88 workflows 51815451981 and 51815451983 completed successfully (workflow metadata verified). Added isolated Git fixture tests to offline CI and fail-closed git status handling. New CI pending. No Replit execution.
