@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Read-only operator commands. Never print environment files or credentials.
+# Operator commands. Never print environment files or credentials.
 case "${1:-help}" in
  status)
    rc=0
@@ -23,6 +23,11 @@ case "${1:-help}" in
    echo 'Health alone does not establish sandbox or tunnel authorization.'
    exit "$rc"
    ;;
- help|--help) echo 'cptrctl status | doctor | help';;
+ recover-local-units)
+   [[ $# == 1 ]] || exit 64
+   base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+   exec bash "$base/oneclick/install-local-units.sh" --recover
+   ;;
+ help|--help) echo 'cptrctl status | doctor | recover-local-units | help';;
  *) echo 'Unsupported command' >&2; exit 64;;
 esac

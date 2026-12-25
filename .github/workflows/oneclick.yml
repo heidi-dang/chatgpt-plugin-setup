@@ -33,3 +33,5 @@ jobs:
       - run: bash tests/preparation.sh
 
       - run: python3 tests/test_probe.py
+
+      - run: python3 tests/test_local_unit_transaction.py
