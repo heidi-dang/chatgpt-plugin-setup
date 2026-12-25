@@ -39,5 +39,8 @@ fi
 if [[ "${1:-}" == --qualify-local && $# == 1 ]]; then
   exec bash "$base/oneclick/qualify-local.sh" --qualify-local
 fi
+if [[ "${1:-}" == --provision-dependencies && $# == 1 ]]; then
+  exec bash "$base/oneclick/provision-dependencies.sh" --fresh-development-host
+fi
 echo 'Installation blocked: no signed, qualified zero-domain release tuple yet.' >&2
 exit 78
