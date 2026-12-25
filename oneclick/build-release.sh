@@ -32,7 +32,7 @@ checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/exte
 (cd "$stage/computer" &&
  npm ci --prefix cptr/frontend &&
  npm --prefix cptr/frontend run build:clean &&
- uv sync --frozen --all-extras --group dev &&
+ UV_PYTHON_INSTALL_DIR="$stage/python-runtime" UV_PYTHON_PREFERENCE=only-managed uv sync --frozen --all-extras --group dev &&
  export CPTR_DATA_DIR="$stage/test-data" &&
  .venv/bin/python -c "import asyncio; from cptr.utils.db import init_db; asyncio.run(init_db())" &&
  .venv/bin/python -m pytest -q)

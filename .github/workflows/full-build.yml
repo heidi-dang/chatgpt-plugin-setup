@@ -39,6 +39,8 @@ jobs:
           sudo chmod -R a+rX "$release"
           sudo chown root:root /opt/cptr/releases
           sudo chmod 0755 /opt/cptr/releases
+          # Check the actual interpreter as the service identity before initialization.
+          sudo runuser -u cptr -- "$release/computer/.venv/bin/python" -c 'import sys; print(sys.version)'
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
