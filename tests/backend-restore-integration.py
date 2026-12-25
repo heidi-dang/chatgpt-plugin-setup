@@ -26,11 +26,13 @@ with tempfile.TemporaryDirectory(dir=base) as tmp:
         db.execute("INSERT INTO config(key,value) VALUES (?,?)", ("ci.restore.fixture", "42"))
         db.commit()
         expected = db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
+        expected_value = db.execute("SELECT value,typeof(value) FROM config WHERE key=?", ("ci.restore.fixture",)).fetchone()
+        assert expected_value == (42, "integer"), "unexpected source fixture storage"
         backup(DB_FILE, snapshot)
     restore(snapshot, target / "app.db")
     with closing(sqlite3.connect(target / "app.db")) as db:
         assert db.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall() == expected
-        assert db.execute("SELECT value FROM config WHERE key=?", ("ci.restore.fixture",)).fetchone() == ("42",)
+        assert db.execute("SELECT value,typeof(value) FROM config WHERE key=?", ("ci.restore.fixture",)).fetchone() == expected_value
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
     assert (target / "app.db").stat().st_mode & 0o777 == 0o600
