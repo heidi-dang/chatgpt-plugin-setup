@@ -8,7 +8,7 @@ release="$(realpath -e -- "$1")"
 [[ ! -e "$2" && ! -L "$2" ]] || exit 73
 node="${CPTR_NODE_RUNTIME:-}"
 if [[ -n "$node" ]]; then
-  [[ "${CPTR_ONECLICK_CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && -x "$node" ]] || exit 77
+  [[ "${CPTR_ONECLICK_CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "$node" == /* && -x "$node" && ! -L "$node" ]] || exit 77
 elif [[ -x /opt/cptr-toolchain/bin/node ]]; then
   node=/opt/cptr-toolchain/bin/node
 elif [[ -x /usr/bin/node ]]; then
