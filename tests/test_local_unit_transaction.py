@@ -26,6 +26,7 @@ class UnitTransactionTests(unittest.TestCase):
         self.bundle = self.root / "bundle"
         for path in (self.state, self.config, self.units, self.bundle / "units"):
             path.mkdir(parents=True)
+        (self.bundle / "backend.env").write_text("CPTR_DATA_DIR=/var/lib/cptr/data\n")
         (self.bundle / "mcp.env").write_text("TOKEN=test-fixture\n")
         for unit in MODULE.UNITS:
             (self.bundle / "units" / unit).write_text("[Service]\nExecStart=/bin/true\n")
@@ -49,11 +50,17 @@ class UnitTransactionTests(unittest.TestCase):
     def test_commit_leaves_exact_files_and_permissions(self):
         self.tx.install(self.bundle)
         for index, target in enumerate(self.tx.targets):
-            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644 if index else 0o640)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644 if index >= 2 else 0o640)
             self.assertEqual(list(target.parent.glob(".*.oneclick-*")), [])
-        self.assertEqual(self.tx.targets[0].read_text(), "TOKEN=test-fixture\n")
+        self.assertEqual(self.tx.targets[1].read_text(), "TOKEN=test-fixture\n")
         self.assertFalse(self.tx.journal.exists())
         self.assertEqual(self.calls[-1], ["systemctl", "daemon-reload"])
+
+    def test_refuses_backend_environment_override(self):
+        (self.bundle / "backend.env").write_text("CPTR_DATA_DIR=/tmp\n")
+        with self.assertRaises(ValueError):
+            self.tx.install(self.bundle)
+        self.assert_clean()
 
     def test_existing_file_is_preserved(self):
         self.tx.targets[1].write_text("original")

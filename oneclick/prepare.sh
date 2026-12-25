@@ -18,6 +18,8 @@ tmp="$(mktemp -d "$parent/.prepare.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 bash "$base/render-services.sh" "$release" "$tmp/units"
 python3 "$base/render-mcp-env.py" "$token" "$tmp/mcp.env"
+printf 'CPTR_DATA_DIR=/var/lib/cptr/data\n' > "$tmp/backend.env"
+chmod 0600 "$tmp/backend.env"
 if [[ "${4:-}" == --offline-test ]]; then
   python3 - "$tmp/tunnel.zip" <<'PY'
 import sys, zipfile

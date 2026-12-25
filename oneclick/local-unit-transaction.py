@@ -35,7 +35,7 @@ class Transaction:
         self.state = state
         self.journal = state / "local-units.json"
         self.pending = state / "local-units.next"
-        self.targets = (config / "mcp.env", *(units / unit for unit in UNITS))
+        self.targets = (config / "backend.env", config / "mcp.env", *(units / unit for unit in UNITS))
         self.gid = gid
         self.run = run
 
@@ -83,19 +83,21 @@ class Transaction:
         for target in self.targets:
             if os.path.lexists(target):
                 raise ValueError(f"Existing installation file: {target}")
-        sources = (bundle / "mcp.env", *(bundle / "units" / unit for unit in UNITS))
+        sources = (bundle / "backend.env", bundle / "mcp.env", *(bundle / "units" / unit for unit in UNITS))
         for source in sources:
             if not source.is_file():
                 raise ValueError(f"Missing input file: {source}")
-        self.run(["systemd-analyze", "verify", *map(str, sources[1:])])
+        if sources[0].read_bytes() != b"CPTR_DATA_DIR=/var/lib/cptr/data\n":
+            raise ValueError("Backend environment does not match private profile")
+        self.run(["systemd-analyze", "verify", *map(str, sources[2:])])
         transaction = uuid.uuid4().hex
         self.record(transaction, "installing")
         try:
             for index, (source, target) in enumerate(zip(sources, self.targets)):
                 scratch = self.scratch(target, transaction)
                 with scratch.open("xb") as stream:
-                    os.fchown(stream.fileno(), -1, 0 if index else self.gid)
-                    os.fchmod(stream.fileno(), 0o644 if index else 0o640)
+                    os.fchown(stream.fileno(), -1, 0 if index >= 2 else self.gid)
+                    os.fchmod(stream.fileno(), 0o644 if index >= 2 else 0o640)
                     stream.write(source.read_bytes())
                     stream.flush()
                     os.fsync(stream.fileno())

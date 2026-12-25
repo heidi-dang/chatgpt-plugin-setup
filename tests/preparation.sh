@@ -11,6 +11,8 @@ umask 077
 printf 'CPTR_API_TOKEN=%064d\n' 1 > "$tmp/token"
 bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle" --offline-test
 test -x "$tmp/bundle/tunnel-client"
+[[ "$(stat -c %a "$tmp/bundle/backend.env")" == 600 ]]
+grep -qx "CPTR_DATA_DIR=/var/lib/cptr/data" "$tmp/bundle/backend.env"
 test -f "$tmp/bundle/units/cptr-mcp.service"
 grep -q UNQUALIFIED "$tmp/bundle/STATUS"
 if bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle" --offline-test; then exit 1; fi
