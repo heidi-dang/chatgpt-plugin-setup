@@ -42,3 +42,6 @@ Toolchain provenance and resume changes introduced; exact-SHA testing pending. C
 - Replit Free Mode reported clean a503532b05fec7e20477c48d841948fde7bf5832, PYTHONDONTWRITEBYTECODE=1 bash tests/development-checks.sh exit 0 (five shell suites, 46 Python tests), python3 tests/test_toolchain_provenance.py exit 0 (three tests). No edits or paid usage reported. This is prior-revision agent evidence.
 - Coverage gap: full-build CI copies runner Node directly into /opt/cptr-toolchain/bin/node, bypassing archive acquisition, provenance sealing and privileged publication. Add an isolated privileged integration gate for actual install-toolchain.sh, verified resume, mismatch, interrupted publication and concurrent invocations. Do not replace existing gates. Real VPS reboot, restore, rollback and public/client qualification remain open.
 - Documentation-only follow-up requires its own exact-SHA CI evidence. No production certification, merge, deployment or spending authorized.
+
+## Privileged integration follow-up
+At 0a146ce4 all four CI jobs passed (bootstrap 51803871445, integration 51803871459). Synthetic archive publication exercised in private mount namespace on both Ubuntu versions. Added SIGKILL boundary tests and bounded lock fixture; new exact-SHA results pending. Full bootstrap resume and vendor archive qualification remain open.

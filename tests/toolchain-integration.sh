@@ -45,7 +45,10 @@ import fcntl, os, pathlib, sys, time
 fd = os.open("/opt/.cptr-toolchain.lock", os.O_CREAT | os.O_RDWR, 0o600)
 fcntl.flock(fd, fcntl.LOCK_EX)
 pathlib.Path(sys.argv[2], "locked").touch()
+deadline = time.monotonic() + 15
 while not pathlib.Path(sys.argv[2], "release").exists():
+    if time.monotonic() > deadline:
+        raise SystemExit("lock fixture timed out")
     time.sleep(.05)
 os.close(fd)
 PY
@@ -58,7 +61,33 @@ touch "$tmp/release"
 wait "$holder"
 test "$rc" -ne 0
 test ! -e /opt/cptr-toolchain
-install_fixture "$n"
+# Inject SIGKILL at the real rename boundary using a test-only PATH wrapper.
+mkdir "$tmp/hooks"
+cat >"$tmp/hooks/mv" <<'HOOK'
+#!/bin/bash
+set -eu
+if [[ "${CPTR_TEST_CRASH:-}" == before ]]; then
+  kill -KILL "$PPID"
+  exit 137
+fi
+/bin/mv "$@"
+if [[ "${CPTR_TEST_CRASH:-}" == after ]]; then
+  kill -KILL "$PPID"
+  exit 137
+fi
+HOOK
+chmod 755 "$tmp/hooks/mv"
+for phase in before after; do
+  rc=0
+  PATH="$tmp/hooks:$PATH" CPTR_TEST_CRASH="$phase" install_fixture "$n" || rc=$?
+  # Python subprocess returns -SIGKILL, translated to shell exit 247.
+  test "$rc" -eq 247
+  if [[ "$phase" == before ]]; then
+    test ! -e /opt/cptr-toolchain
+  else
+    verify "$n"
+  fi
+done
 verify "$n"
 reject verify "$bad"
 reject install_fixture "$n"
