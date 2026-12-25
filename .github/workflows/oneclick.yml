@@ -26,3 +26,5 @@ jobs:
 
       - run: bash -n oneclick/stage.sh oneclick/build-release.sh oneclick/verify-client.sh
       - run: bash tests/staging.sh
+
+      - run: bash tests/service-render.sh
