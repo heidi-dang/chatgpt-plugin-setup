@@ -13,7 +13,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - run: bash -n install.sh oneclick/preflight.sh
+      - run: for script in install.sh cptrctl oneclick/*.sh tests/*.sh; do bash -n "$script" || exit; done
       - run: bash install.sh --help
       - run: |
           set +e
@@ -24,7 +24,8 @@ jobs:
 
       - run: bash tests/diagnostics.sh
 
-      - run: bash -n oneclick/stage.sh oneclick/build-release.sh oneclick/verify-client.sh
       - run: bash tests/staging.sh
 
       - run: bash tests/service-render.sh
+
+      - run: python3 tests/test_tunnel.py
