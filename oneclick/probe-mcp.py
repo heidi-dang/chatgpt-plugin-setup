@@ -6,11 +6,16 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("MCP redirect refused")
+
+
 def probe(env_path):
     env = dict(line.split("=", 1) for line in Path(env_path).read_text().splitlines())
     url = "http://127.0.0.1:8787/mcp"
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     def request(method, params, ident=None, authenticated=True):
         payload = {"jsonrpc": "2.0", "method": method, "params": params}
         if ident is not None:
