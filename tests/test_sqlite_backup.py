@@ -56,6 +56,28 @@ class BackupTests(unittest.TestCase):
                 snapshot.backup(self.source, self.dest)
         self.assertFalse(self.dest.exists())
 
+    def test_sidecar_destination(self):
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.assertRaises(ValueError):
+                snapshot.backup(self.source, Path(str(self.source) + suffix))
+
+    def test_postpublication_sync_failure(self):
+        real_sync = os.fsync
+        calls = []
+        def sync(fd):
+            calls.append(fd)
+            if len(calls) == 2:
+                raise OSError("injected directory sync failure")
+            return real_sync(fd)
+        with patch.object(snapshot.os, "fsync", side_effect=sync):
+            with self.assertRaises(OSError):
+                snapshot.backup(self.source, self.dest)
+        with sqlite3.connect(self.dest) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+            self.assertEqual(db.execute("SELECT value FROM data").fetchall(), [(42,)])
+        with self.assertRaises(FileExistsError):
+            snapshot.backup(self.source, self.dest)
+
     def test_symlink_source(self):
         link = self.source.with_name("link.db")
         link.symlink_to(self.source)

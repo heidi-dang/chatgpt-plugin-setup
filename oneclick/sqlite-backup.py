@@ -17,7 +17,13 @@ def backup(source, destination):
     st = source.lstat()
     if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
         raise ValueError("source must be an owned regular database")
+    source = source.resolve(strict=True)
     parent = destination.parent
+    # Never publish into a SQLite sidecar name, even if currently absent.
+    if parent.resolve(strict=True) == source.parent and destination.name in {
+        source.name, *(source.name + suffix for suffix in ("-wal", "-shm", "-journal"))
+    }:
+        raise ValueError("destination conflicts with source database")
     fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         st = os.fstat(fd)
