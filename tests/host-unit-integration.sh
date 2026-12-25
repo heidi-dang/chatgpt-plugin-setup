@@ -50,28 +50,25 @@ cleanup() {
 trap cleanup EXIT
 chown root:root /opt
 chmod go-w /opt
-bash "$base/install.sh" --provision-fresh-host
-provisioned=1
-journal_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.json)"
-transaction_lock_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.lock)"
-[[ "$(stat -c '%U:%G:%a' /var/lib/cptr/data)" == cptr:cptr:700 ]]
-[[ "$(stat -c '%U:%G:%a' /etc/cptr)" == root:cptr:750 ]]
-before_resume="$(resource_fingerprint)"
-bash "$base/install.sh" --resume-host-provisioning
-[[ "$(resource_fingerprint)" == "$before_resume" ]]
-# Real host journal/account resume through the unified bootstrap, using
-# synthetic archives in a private /opt mount and the real host paths.
-# Bind the existing /opt/cptr tree into the private mount to preserve identity.
+# Run real account commands on the disposable runner, but terminate the
+# transaction immediately after each successful account command.
+for db in passwd group; do
+  if getent "$db" cptr >/dev/null; then exit 73; fi
+done
+for path in /opt/cptr /etc/cptr /var/lib/cptr /var/lib/cptr-oneclick /var/lib/.cptr-oneclick-provision.json /var/lib/.cptr-oneclick-provision.lock /opt/cptr-toolchain; do
+  [[ ! -e "$path" && ! -L "$path" ]] || exit 73
+done
+# Private mount namespace keeps the synthetic toolchain off the runner host.
 export CPTR_TEST_BASE="$base"
 unshare --mount --propagation private bash -s <<'BOOTSTRAP'
 set -euo pipefail
 tmp="$(mktemp -d)"
-trap 'umount /opt/cptr 2>/dev/null || true; umount /opt 2>/dev/null || true; umount "$tmp/host" 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
-mkdir "$tmp/host"
-mount --bind /opt/cptr "$tmp/host"
+trap 'umount /opt 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+# Bind a private toolchain directory at its final path, leaving real /opt/cptr
+# visible to the host transaction. Install first in a private /opt mount.
+mkdir "$tmp/real-opt"
+mount --bind /opt "$tmp/real-opt"
 mount -t tmpfs -o mode=0755 tmpfs /opt
-mkdir /opt/cptr
-mount --bind "$tmp/host" /opt/cptr
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root" "$tmp/source"
 cp -a "$CPTR_TEST_BASE/oneclick/." "$tmp/source/"
 chown -R root:root "$tmp/source"
@@ -84,12 +81,57 @@ tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
 n="$(sha256sum "$tmp/node.tar.xz" | cut -d' ' -f1)"
 u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
 bash "$tmp/source/install-toolchain.sh" "$tmp/node.tar.xz" "$n" "$tmp/uv.tar.gz" "$u"
+
+# Preserve the published tree on the private mount while restoring real /opt.
+mkdir "$tmp/toolchain"
+mount --bind /opt/cptr-toolchain "$tmp/toolchain"
+umount /opt
+mkdir /opt/cptr-toolchain
+mount --bind "$tmp/toolchain" /opt/cptr-toolchain
+# The empty mountpoint is an owned fixture; remove only after unmount.
+trap 'umount /opt/cptr-toolchain; rmdir /opt/cptr-toolchain; umount "$tmp/toolchain"; umount "$tmp/real-opt"; rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/hooks"
+for cmd in groupadd useradd; do
+  real="$(command -v "$cmd")"
+  printf '#!/bin/bash\nset -e\n%q "$@"\nkill -KILL "$PPID"\n' "$real" > "$tmp/hooks/$cmd"
+  chmod 755 "$tmp/hooks/$cmd"
+done
+rc=0
+PATH="$tmp/hooks:$PATH" bash "$tmp/source/provision-host.sh" --fresh-development-host || rc=$?
+test "$rc" -eq 137
+python3 -c 'import json; assert json.load(open("/var/lib/.cptr-oneclick-provision.json"))["phase"] == "group-intent"'
+gid="$(getent group cptr | cut -d: -f3)"
+test -n "$gid"
+if getent passwd cptr; then exit 1; fi
+rc=0
+PATH="$tmp/hooks:$PATH" bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u" || rc=$?
+test "$rc" -eq 137
+python3 -c 'import json; assert json.load(open("/var/lib/.cptr-oneclick-provision.json"))["phase"] == "user-intent"'
+uid="$(id -u cptr)"
+test "$(id -g cptr)" = "$gid"
+bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u"
+test "$(id -u cptr):$(id -g cptr)" = "$uid:$gid"
+python3 -c 'import json; assert json.load(open("/var/lib/.cptr-oneclick-provision.json"))["phase"] == "committed"'
+# A foreign account attribute must be rejected without repair.
+usermod -s /bin/false cptr
+if bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u"; then exit 1; fi
+test "$(getent passwd cptr | cut -d: -f7)" = /bin/false
+# Restore only our fixture to its recorded shell.
+shell="$(python3 -c 'import json; print(json.load(open("/var/lib/.cptr-oneclick-provision.json"))["user"]["shell"])')"
+usermod -s "$shell" cptr
 bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u"
 if bash "$tmp/source/bootstrap-development.sh" 22.2.0 "$n" "$u"; then exit 1; fi
 printf '\n# tampered\n' >> /opt/cptr-toolchain/bin/node
 if bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u"; then exit 1; fi
-echo 'Unified bootstrap validated actual committed host journal and account resume'
+echo 'Actual group and user interruption recovery through unified bootstrap passed'
 BOOTSTRAP
+provisioned=1
+journal_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.json)"
+transaction_lock_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.lock)"
+[[ "$(stat -c '%U:%G:%a' /var/lib/cptr/data)" == cptr:cptr:700 ]]
+[[ "$(stat -c '%U:%G:%a' /etc/cptr)" == root:cptr:750 ]]
+before_resume="$(resource_fingerprint)"
+bash "$base/install.sh" --resume-host-provisioning
 [[ "$(resource_fingerprint)" == "$before_resume" ]]
 bundle=/opt/cptr/releases/qualification-fixture/bundle
 install -d -m 0700 "$bundle/units"

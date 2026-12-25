@@ -51,3 +51,6 @@ At 0a146ce4 all four CI jobs passed (bootstrap 51803871445, integration 51803871
 
 ## Real host resume integration follow-up
 ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA reported five shell suites and 49 Python tests passed, syntax exit 0, clean checkout. Full build 51805112859 running at observation. Added unified bootstrap against real committed host journal/accounts and synthetic toolchain in private mount namespace; exact-SHA CI pending. Interrupted account recovery through unified bootstrap and real VPS power-loss qualification remain open.
+
+## Actual account interruption gate
+48ce5b26 bootstrap jobs 160157895449 and 160157895692 passed actual committed-host resume. Full build 51805388455 running at observation. Added real groupadd/useradd SIGKILL recovery and foreign account attribute rejection on disposable CI, with journal phase and UID/GID assertions. Exact-SHA execution pending; no production qualification.
