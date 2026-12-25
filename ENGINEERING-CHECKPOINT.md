@@ -185,3 +185,80 @@ C2 audit: baseline bootstrap jobs 160233914966/160233915245 passed 81 relevant t
 C2 baseline 9306c25aa2ef92f58ba2f756a1186babd0a2efdc: bootstrap 51829456297 passed 83 relevant tests per OS; cross-build 51829456293 running. Add explicit legacy coordinator refusal and terminal rollback consistency/sync checks, three regression scenarios. Acceptance remains open pending full audit and exact-SHA CI.
 
 C2 assertion audit checkpoint: baseline bootstrap 51829631569 passed 86 relevant tests per OS. Reviewed rollback (22), adapters (16), historical journal (7) source and coordinator interruption assertions. Matrix: deferred publication/ownership (4 new rollback tests): phase and preservation; coordinator (41): interruption, ownership, manifest and terminal checks; adapters (16): CLI bytes, input refusal, mock host ordering, SQLite schema and bytes; legacy (7): journal and target preservation. Strengthen generated coordinator interruption cases with terminal child phase and no staged payload assertions; add standalone post-unlink fsync retry regression. Host mocks are not live qualification; synthetic legacy shapes are not actual migration. Full per-case audit remains open. Cross-build and latest CI pending.
+
+## C2 individual regression assertion inventory (not acceptance)
+Implementation 7acea2f57369bb1a975ac0ebe4579af9d55f0528. Bootstrap 51829903325: jobs 160236065529 and 160236065924 passed 23 rollback, 41 coordinator, 16 adapter and 7 legacy cases each (69 new, 18 existing). Cross-build 51829903322 status at audit: build (ubuntu-24.04):in_progress/null, build (ubuntu-22.04):in_progress/null.
+
+| Case | Direct assertion evidence (source inventory; multiline assertions abbreviated) |
+|---|---|
+| test_rollback_journal.test_deferred_commit | self.assertEqual(tx.read()["phase"], "published"); self.assertEqual(self.make().commit(), "committed"); self.assertEqual(self.make().commit(), "committed") |
+| test_rollback_journal.test_deferred_rollback | self.assertTrue(self.make().rollback()); self.assertFalse((self.dest / "artifact.txt").exists()) |
+| test_rollback_journal.test_destination_replacement_rejected | with self.assertRaises(MOD.RollbackError):; self.assertEqual((old / "artifact.txt").read_bytes(), b"payload") |
+| test_rollback_journal.test_commit_before_publication_rejected | with self.assertRaises(Crash):; with self.assertRaises(MOD.RollbackError):; self.assertFalse((self.dest / "artifact.txt").exists()) |
+| test_rollback_journal.test_commit_unlink_sync_retry | with self.assertRaisesRegex(OSError, "post-unlink"):; self.assertEqual(self.make().read()["phase"], "committed"); self.assertEqual(self.make().recover(), "committed"); self.assertEqual((self.dest / "artifact.txt").read_bytes(), b"payload"); self.assertEqual(list(self.state.glob("payload-*")), []) |
+| test_transaction_coordinator.test_independent_child_commit_blocked | with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):; self.assertEqual(self.tx().recover(), "rolled-back") |
+| test_transaction_coordinator.test_independent_child_rollback_blocked | with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"): |
+| test_transaction_coordinator.test_concurrent_recovery_blocked | with self.assertRaises(BlockingIOError): |
+| test_transaction_coordinator.test_foreign_target_preserved | with self.assertRaises(mod.rb.RollbackError):; self.assertEqual(target.read_bytes(), b"foreign") |
+| test_transaction_coordinator.test_preexisting_target_preserved | with self.assertRaises(mod.rb.RollbackError):; self.assertEqual(target.read_bytes(), b"foreign") |
+| test_transaction_coordinator.test_rollback_interruption | with self.assertRaises(Crash):; self.assertEqual(self.tx().recover(), "rolled-back") |
+| test_transaction_coordinator.test_rollback_intent_interruption | with self.assertRaises(Crash):; self.assertEqual(self.tx().recover(), "rolled-back") |
+| test_transaction_coordinator.test_wrong_manifest_rejected | with self.assertRaises(mod.rb.RollbackError): |
+| test_transaction_coordinator.test_empty_recovery | self.assertEqual(self.tx().recover(), "none") |
+| test_transaction_coordinator.test_duplicate_names_rejected | with self.assertRaises(mod.rb.RollbackError): |
+| test_transaction_coordinator.test_invalid_payload_rejected | with self.assertRaises(mod.rb.RollbackError): |
+| test_transaction_coordinator.test_fsync_failure_before_commit | with self.assertRaises(OSError):; self.assertEqual(self.tx().recover(), "rolled-back") |
+| test_transaction_coordinator.test_commit_recovery_fsync_failure | with self.assertRaises(Crash):; with self.assertRaises(OSError):; self.assertEqual(self.tx().recover(), "committed") |
+| test_transaction_coordinator.test_legacy_journal_refused | with self.assertRaisesRegex(mod.rb.RollbackError, "Legacy journal"):; self.assertEqual((self.root / "destination/a").read_bytes(), b"A") |
+| test_transaction_coordinator.test_child_guard_before_parent_journal | with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"): |
+| test_transaction_coordinator.test_corrupt_parent_journal | with self.assertRaises(ValueError): |
+| test_transaction_coordinator.test_symlink_parent_journal | with self.assertRaises(OSError):; self.assertEqual(outside.read_text(), "keep") |
+| test_transaction_coordinator.test_successful_multi_file_commit | self.assertEqual(self.tx().begin({"a": b"A", "b": b"B"}), "committed"); self.assertEqual(self.tx().recover(), "committed") |
+| test_transaction_coordinator.test_reuse_rejected | with self.assertRaises(mod.rb.RollbackError): |
+| test_transaction_coordinator.test_foreign_child_id_preserved | with self.assertRaisesRegex(mod.rb.RollbackError, "Foreign child"):; self.assertEqual((self.root / "destination/a").read_bytes(), b"A"); self.assertEqual((self.root / "destination/b").read_bytes(), b"B") |
+| test_transaction_coordinator.test_other_thread_cannot_operate_child | with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):; self.assertFalse((self.root / "destination/a").exists()) |
+| test_transaction_coordinator.test_legacy_parent_preserved | with self.assertRaisesRegex(mod.rb.RollbackError, "Legacy coordinator"):; self.assertEqual(p.read_bytes(), before); self.assertEqual((self.root / "destination/a").read_bytes(), b"A"); self.assertEqual((self.root / "destination/b").read_bytes(), b"B") |
+| test_transaction_coordinator.test_terminal_rollback_sync_failure | self.assertEqual(self.tx().recover(), "rolled-back"); with self.assertRaises(OSError):; self.assertEqual(self.tx().recover(), "rolled-back"); self.assertEqual(list((self.root / "destination").iterdir()), []) |
+| test_transaction_coordinator.test_terminal_rollback_foreign_target_preserved | self.assertEqual(self.tx().recover(), "rolled-back"); with self.assertRaisesRegex(mod.rb.RollbackError, "Unexpected target"):; self.assertEqual(p.read_bytes(), b"foreign") |
+| test_transaction_adapters.test_cli_install_and_recover | self.assertEqual(self.cli("--bundle", str(self.bundle)).stdout.strip(), "committed"); self.assertEqual(self.cli("--recover").stdout.strip(), "committed"); self.assertEqual((self.root / "destination" / name).read_bytes(), |
+| test_transaction_adapters.test_missing_bundle_member | with self.assertRaises(FileNotFoundError):; self.assert_unpublished() |
+| test_transaction_adapters.test_oversized_bundle_member | with self.assertRaisesRegex(ValueError, "Oversized"):; self.assert_unpublished() |
+| test_transaction_adapters.test_public_bundle_member | with self.assertRaisesRegex(ValueError, "Untrusted"):; self.assert_unpublished() |
+| test_transaction_adapters.test_hardlinked_bundle_member | with self.assertRaisesRegex(ValueError, "Untrusted"):; self.assert_unpublished() |
+| test_transaction_adapters.test_symlink_bundle_member | with self.assertRaises(OSError):; self.assert_unpublished() |
+| test_transaction_adapters.test_nested_bundle_rejected | with self.assertRaisesRegex(ValueError, "separate"):; self.assert_unpublished() |
+| test_transaction_adapters.test_host_resume_order | self.assertEqual(adapter.HostResumeAdapter(host).resume(), "verified"); self.assertEqual(host.mock_calls, [call.has_journal(), call.provision(resume=True), call.verify()]) |
+| test_transaction_adapters.test_host_missing_journal | with self.assertRaises(ValueError):; host.provision.assert_not_called() |
+| test_transaction_adapters.test_host_resume_failure_propagates | with self.assertRaises(OSError):; host.verify.assert_not_called() |
+| test_transaction_adapters.test_database_missing_snapshot | with self.assertRaises(FileNotFoundError): |
+| test_transaction_adapters.test_database_invalid_snapshot_preserved | with self.assertRaises(adapter.sqlite3.Error):; self.assertEqual(p.read_bytes(), b"invalid fixture") |
+| test_transaction_adapters.test_database_valid_snapshot_read_only | self.assertEqual(adapter.DatabaseResumeAdapter(tmp, p.name).resume(), "verified"); self.assertEqual(p.read_bytes(), before) |
+| test_transaction_adapters.test_qualification_order | self.assertEqual(adapter.qualify_recovery(self.root, host=resources.host, database=resources.database), "verified"); self.assertEqual(resources.mock_calls, [call.host.verify(), call.database.resume()]) |
+| test_transaction_adapters.test_no_decision_no_resource_effect | self.assertEqual(adapter.qualify_recovery(self.root, host=resources.host, database=resources.database), "none"); self.assertEqual(resources.mock_calls, []) |
+| test_transaction_adapters.test_failed_prerequisite_preserves_commit | with self.assertRaises(ValueError):; self.assertEqual(adapter.recover(self.root), "committed") |
+| test_legacy_journal.test_planned | self.check_phase("planned") |
+| test_legacy_journal.test_publishing | self.check_phase("publishing") |
+| test_legacy_journal.test_published | self.check_phase("published") |
+| test_legacy_journal.test_committing | self.check_phase("committing") |
+| test_legacy_journal.test_committed | self.check_phase("committed") |
+| test_legacy_journal.test_rolling_back | self.check_phase("rolling-back") |
+| test_legacy_journal.test_rolled_back | self.check_phase("rolled-back") |
+| coordinator 0:after_journal:planned | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 0:after_journal:publishing | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 0:after_stage | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 0:after_journal:published | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 0:after_publish | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 0:after_journal:committing | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 0:after_journal:committed | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_journal:planned | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_journal:publishing | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_stage | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_journal:published | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_publish | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_journal:committing | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator 1:after_journal:committed | Crash raised; two recoveries agree; child payloads absent; existing child phases terminal; target bytes or absence checked |
+| coordinator global:applying | Same interruption assertions; expected rolled-back |
+| coordinator global:commit | Same interruption assertions; expected committed |
+| coordinator global:committed | Same interruption assertions; expected committed |
+
+Audit limitations: generated scenarios share one assertion body; legacy helper checks all three operations reject and preserve journal/target bytes. Adapter host tests use mocks, database uses synthetic schema. Several refusal cases assert exception only, not complete workspace preservation. No physical power-loss or live-host rollback qualification. Inventory is not proof of exhaustive invariant coverage. Acceptance withheld pending cross-build and resolution of audit limitations.
