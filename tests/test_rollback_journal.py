@@ -79,6 +79,34 @@ class RollbackTests(unittest.TestCase):
             self.make().rollback()
         self.assertEqual(target.read_bytes(), b"foreign")
 
+    def test_commit_intent_crash_rolls_forward(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:committing")).begin(b"payload")
+        self.assertEqual(self.make().recover(), "committed")
+        self.assertEqual((self.dest / "artifact.txt").read_bytes(), b"payload")
+        self.assertEqual(list(self.state.glob("payload-*")), [])
+        self.assertEqual(self.make().recover(), "committed")
+
+    def test_committed_cleanup_crash_recovers(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:committed")).begin(b"payload")
+        self.assertEqual(self.make().recover(), "committed")
+        self.assertEqual(list(self.state.glob("payload-*")), [])
+
+    def test_missing_committed_target_fails_closed(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:committing")).begin(b"payload")
+        (self.dest / "artifact.txt").unlink()
+        with self.assertRaisesRegex(MOD.RollbackError, "Committed target"):
+            self.make().recover()
+        self.assertEqual(self.make().read()["phase"], "committing")
+
+    def test_recover_interrupted_publish_rolls_back(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        self.assertEqual(self.make().recover(), "rolled-back")
+        self.assertFalse((self.dest / "artifact.txt").exists())
+
     def test_in_place_modification_is_preserved(self):
         with self.assertRaises(Crash):
             self.make(self.crash_on("after_publish")).begin(b"payload")

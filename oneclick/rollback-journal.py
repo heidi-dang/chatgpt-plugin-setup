@@ -151,7 +151,11 @@ class Transaction:
         self.fault("after_journal:" + self.doc["phase"])
 
     def transition(self, phase):
-        if self.doc is None or STATES.get(self.doc["phase"]) != phase:
+        current = self.doc["phase"] if self.doc is not None else None
+        allowed = STATES.get(current) == phase or (
+            phase == "rolling-back" and current in {"planned", "publishing", "published"}
+        )
+        if not allowed:
             raise RollbackError("Invalid rollback transition")
         self.doc = {**self.doc, "phase": phase}
         self.save()
@@ -224,35 +228,60 @@ class Transaction:
             sync_directory(self.state)
             return self.doc["transaction"]
 
+    def _rollback_locked(self):
+        if self.doc is None or self.doc["phase"] == "rolled-back":
+            return False
+        if self.doc["phase"] in {"committing", "committed"}:
+            raise RollbackError("Committed publication cannot be rolled back")
+        staged = self._staged()
+        if self.doc["phase"] != "rolling-back":
+            self.transition("rolling-back")
+        if os.path.lexists(self.target):
+            if not self._target_matches():
+                raise RollbackError("Foreign or modified target: refusing removal")
+            self.target.unlink()
+            sync_directory(self.target_dir)
+            self.fault("after_target_removal")
+        if os.path.lexists(staged):
+            info = staged.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != self.uid
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                    or (self.doc["identity"] is not None and not self._matches_file(staged))):
+                raise RollbackError("Foreign staged file: refusing removal")
+            staged.unlink()
+            sync_directory(self.state)
+        self.transition("rolled-back")
+        return True
+
     def rollback(self):
         with self.locked():
             self.doc = self.read()
+            return self._rollback_locked()
+
+    def recover(self):
+        """Explicitly roll back unfinished work or finish a durable commit intent."""
+        with self.locked():
+            self.doc = self.read()
             if self.doc is None:
-                return False
-            if self.doc["phase"] in {"committing", "committed"}:
-                raise RollbackError("Committed publication cannot be rolled back")
+                return "none"
             if self.doc["phase"] == "rolled-back":
-                return False
+                return "rolled-back"
+            if self.doc["phase"] not in {"committing", "committed"}:
+                self._rollback_locked()
+                return "rolled-back"
+            # Committing is durable only after target publication and directory fsync.
+            # Never roll back, replace or recreate a missing/modified target here.
+            if not self._target_matches():
+                raise RollbackError("Committed target identity or contents changed")
             staged = self._staged()
-            if self.doc["phase"] != "rolling-back":
-                self.doc["phase"] = "rolling-back"
-                self.save()
-            if os.path.lexists(self.target):
-                if not self._target_matches():
-                    raise RollbackError("Foreign or modified target: refusing removal")
-                self.target.unlink()
-                sync_directory(self.target_dir)
-                self.fault("after_target_removal")
+            if os.path.lexists(staged) and not self._matches_file(staged):
+                raise RollbackError("Committed staging identity or contents changed")
+            if self.doc["phase"] == "committing":
+                self.transition("committed")
             if os.path.lexists(staged):
-                info = staged.lstat()
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != self.uid
-                        or stat.S_IMODE(info.st_mode) != 0o600
-                        or (self.doc["identity"] is not None and not self._matches_file(staged))):
-                    raise RollbackError("Foreign staged file: refusing removal")
                 staged.unlink()
                 sync_directory(self.state)
-            self.transition("rolled-back")
-            return True
+            return "committed"
 
 
 def main():
@@ -260,10 +289,15 @@ def main():
     parser.add_argument("state")
     parser.add_argument("target_dir")
     parser.add_argument("name")
-    parser.add_argument("--rollback", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--rollback", action="store_true")
+    mode.add_argument("--recover", action="store_true")
     args = parser.parse_args()
     tx = Transaction(args.state, args.target_dir, args.name)
-    print("Rolled back" if tx.rollback() else "No pending rollback")
+    if args.recover:
+        print("Recovery: " + tx.recover())
+    else:
+        print("Rolled back" if tx.rollback() else "No pending rollback")
 
 
 if __name__ == "__main__":
