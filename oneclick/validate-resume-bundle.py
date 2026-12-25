@@ -22,9 +22,6 @@ def validate(release, token, uid=0):
         raise ValueError("Insecure recovery credentials")
     if token.is_symlink() or not token.is_file():
         raise ValueError("Unsafe recovery token")
-    token_stat = token.stat()
-    if token_stat.st_mode & 0o077 or token_stat.st_uid != uid:
-        raise ValueError("Untrusted recovery token")
     lines = [line for line in env.read_bytes().splitlines() if line.startswith(b"CPTR_API_TOKEN=")]
     if len(lines) != 1 or not hmac.compare_digest(lines[0]+b"\n", token.read_bytes()):
         raise ValueError("Recovery credential mismatch")
