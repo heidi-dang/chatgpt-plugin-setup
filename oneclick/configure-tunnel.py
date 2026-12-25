@@ -25,10 +25,31 @@ def configure(bundle, tunnel_id, runtime_key):
                 "discovery_extra_headers": {"Authorization": "file:" + str(bundle / "mcp.header")}},
         "health": {"listen_addr": "127.0.0.1:8788"},
     }
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(bundle)):
+        raise ValueError("Unsupported service path")
+    unit = f"""[Unit]
+Description=CPTR OpenAI Secure MCP Tunnel
+Requires=cptr-mcp.service
+After=cptr-mcp.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=cptr
+Group=cptr
+ExecStart={bundle}/tunnel-client run --profile-file {bundle}/tunnel.yaml
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+"""
     created = []
     try:
         for name, value in (("runtime.key", runtime_key), ("mcp.header", "Bearer " + bearer),
-                            ("tunnel.yaml", json.dumps(profile, indent=2))):
+                            ("tunnel.yaml", json.dumps(profile, indent=2)), ("units/cptr-tunnel.service", unit)):
             path = bundle / name
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             created.append(path)
