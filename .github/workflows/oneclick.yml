@@ -25,3 +25,5 @@ jobs:
         run: bash tests/official-tunnel.sh
       - name: Qualify official pinned UV archive
         run: bash tests/official-uv.sh
+      - name: Qualify genuine Node and UV publication
+        run: sudo env GITHUB_ACTIONS=true bash tests/official-toolchain.sh --ephemeral-ci
