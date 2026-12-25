@@ -6,6 +6,10 @@ release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 65
 [[ -f "$release/build-complete" && -x "$release/computer/.venv/bin/cptr" && -f "$release/plugin/dist/server/index.js" ]] || exit 66
 [[ ! -e "$2" && ! -L "$2" ]] || exit 73
+node=/usr/bin/node
+if [[ -x /opt/cptr-toolchain/bin/node ]]; then
+  node=/opt/cptr-toolchain/bin/node
+fi
 umask 077
 mkdir -- "$2"
 cat >"$2/cptr-backend.service" <<EOF
@@ -40,7 +44,8 @@ User=cptr
 Group=cptr
 WorkingDirectory=$release/plugin
 EnvironmentFile=/etc/cptr/mcp.env
-ExecStart=/usr/bin/node $release/plugin/dist/server/index.js
+Environment=PATH=/opt/cptr-toolchain/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$node $release/plugin/dist/server/index.js
 Restart=on-failure
 RestartSec=5
 UMask=0077

@@ -7,13 +7,8 @@ set -euo pipefail
 for path in /etc/cptr /var/lib/cptr /opt/cptr; do
   [[ ! -e "$path" && ! -L "$path" ]] || exit 73
 done
-# Require a separately provisioned Node 22 rather than executing an unverified remote bootstrap.
-[[ -x /usr/bin/node ]] && [[ "$(/usr/bin/node -p 'process.versions.node.split(".")[0]')" == 22 ]] || {
-  echo 'Node 22 at /usr/bin/node required before dependency provisioning' >&2
-  exit 69
-}
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates curl git python3 python3-venv build-essential pkg-config libssl-dev libffi-dev unzip util-linux
-for cmd in git curl python3 flock npm; do command -v "$cmd" >/dev/null || exit 69; done
-echo 'Ubuntu base dependencies installed; pinned uv and Node toolchain qualification remain separate.'
+for cmd in git curl python3 flock; do command -v "$cmd" >/dev/null || exit 69; done
+echo 'Ubuntu base dependencies installed; toolchain qualification remains separate.'
