@@ -3,6 +3,7 @@ import pathlib
 import stat
 import sys
 import hmac
+import os
 import importlib.util
 spec = importlib.util.spec_from_file_location("bundle_integrity", pathlib.Path(__file__).with_name("bundle_integrity.py"))
 integrity = importlib.util.module_from_spec(spec)
@@ -26,7 +27,7 @@ def validate(release, token, uid=0):
     if len(lines) != 1 or not hmac.compare_digest(lines[0]+b"\n", token.read_bytes()):
         raise ValueError("Recovery credential mismatch")
     node = ("/opt/cptr-toolchain/bin/node" if pathlib.Path("/opt/cptr-toolchain/bin/node").is_file() else "/usr/bin/node")
-    if __import__("os").environ.get("CPTR_ONECLICK_CI") == "true" and __import__("os").environ.get("GITHUB_ACTIONS") == "true":
+    if os.environ.get("CPTR_ONECLICK_CI") == "true" and __import__("os").environ.get("GITHUB_ACTIONS") == "true":
         node = __import__("os").environ.get("CPTR_NODE_RUNTIME") or node
     for name, executable in (("cptr-backend", "computer/.venv/bin/cptr"), ("cptr-mcp", "plugin/dist/server/index.js")):
         unit = (bundle / "units" / (name + ".service")).read_text()
