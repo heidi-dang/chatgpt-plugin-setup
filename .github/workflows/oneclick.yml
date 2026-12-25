@@ -31,3 +31,5 @@ jobs:
       - run: python3 tests/test_tunnel.py
 
       - run: bash tests/preparation.sh
+
+      - run: python3 tests/test_probe.py
