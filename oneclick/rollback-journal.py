@@ -188,7 +188,7 @@ class Transaction:
     def _target_matches(self):
         return self._matches_file(self.target)
 
-    def begin(self, payload):
+    def begin(self, payload, *, defer_commit=False):
         if not isinstance(payload, bytes):
             raise RollbackError("Payload must be bytes")
         with self.locked():
@@ -222,11 +222,33 @@ class Transaction:
             os.link(staged, self.target, follow_symlinks=False)
             sync_directory(self.target_dir)
             self.fault("after_publish")
-            self.transition("committing")
-            self.transition("committed")
-            staged.unlink()
-            sync_directory(self.state)
+            if not defer_commit:
+                self._commit_locked()
             return self.doc["transaction"]
+
+    def _commit_locked(self):
+        if self.doc is None or self.doc["phase"] not in {"published", "committing", "committed"}:
+            raise RollbackError("No publication eligible for commit")
+        if not self._target_matches():
+            raise RollbackError("Committed target identity or contents changed")
+        staged = self._staged()
+        if os.path.lexists(staged) and not self._matches_file(staged):
+            raise RollbackError("Committed staging identity or contents changed")
+        sync_directory(self.target_dir)
+        if self.doc["phase"] == "published":
+            self.transition("committing")
+        if self.doc["phase"] == "committing":
+            self.transition("committed")
+        if os.path.lexists(staged):
+            staged.unlink()
+        sync_directory(self.state)
+        return "committed"
+
+    def commit(self):
+        """Finish a publication only after the caller has durably decided to commit."""
+        with self.locked():
+            self.doc = self.read()
+            return self._commit_locked()
 
     def _rollback_locked(self):
         if self.doc is None or self.doc["phase"] == "rolled-back":
