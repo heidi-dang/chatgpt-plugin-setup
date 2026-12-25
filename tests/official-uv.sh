@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Qualification only: never install or activate a service.
+[[ "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]] || exit 77
+base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+umask 077
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+digest=173d95a0c32d18c896c46ba6fafbf3cf9c14ab74b033f81b76c883ef492a976b
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 300 --max-filesize 200000000 --output "$tmp/uv.tar.gz" https://github.com/astral-sh/uv/releases/download/0.12.10/uv-x86_64-unknown-linux-gnu.tar.gz
+bash "$base/oneclick/verify-client.sh" "$tmp/uv.tar.gz" "$digest" "$tmp/verified.tar.gz"
+mkdir "$tmp/tree"
+python3 -I - "$base/oneclick/extract-toolchain.py" "$tmp/verified.tar.gz" "$tmp/tree" <<'PY'
+import runpy, sys
+from pathlib import Path
+extract = runpy.run_path(sys.argv[1])["extract"]
+extract(sys.argv[2], Path(sys.argv[3]), {"uv", "uvx"})
+PY
+version="$(timeout 20 "$tmp/tree/bin/uv" --version)"
+printf 'Official UV SHA256: %s\nOfficial UV version: %s\n' "$digest" "$version"
+[[ "$version" == 'uv 0.12.10' ]]
+echo 'Official pinned UV acquisition, extraction and strict version check passed'

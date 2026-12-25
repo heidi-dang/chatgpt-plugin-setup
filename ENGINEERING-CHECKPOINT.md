@@ -110,3 +110,7 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 
 ## DUR-04/DUR-05 exact-SHA CI remedial observation
 - Commit a373d32863d374b0e4152ddeecfc6ddc953ced0d triggered bootstrap run 51818290040; Ubuntu 22.04 job 160199068764 and Ubuntu 24.04 job 160199068575 both failed in privileged toolchain test only. Both ran seven new offline cleanup tests successfully and emitted 'Staging cleanup fsync failure, original status and delayed success tested'. The failure was fixture-only: existing `mkdir "$tmp/hooks"` collided with newly created hooks directory. Replace with idempotent `mkdir -p` and rerun exact-SHA CI; do not claim the previous SHA passed. Cross-repository run 51818290042 was still active at inspection.
+
+## DUR-04/DUR-05 verified baseline and official UV qualification
+- db6679391847a51cef6e9b9be37123272c1fe108: bootstrap 51818366526 and full build 51818366390 passed both Ubuntu versions; all four logs inspected. Cleanup fault injection and local authenticated qualification passed. No boot enablement or tunnel activation. Main verified unchanged.
+- Official Astral release API reports x86_64 GNU archive SHA256 173d95a0c32d18c896c46ba6fafbf3cf9c14ab74b033f81b76c883ef492a976b. Local curl failed DNS (exit 6); archive bytes not locally verified. Add unprivileged official archive acquisition, digest verification, production extraction and exact version check on both existing CI runners. No production pin or version grammar changed. New exact-SHA CI pending. Replit and real VPS gates remain open.
