@@ -26,7 +26,12 @@ checkout() {
 }
 checkout https://github.com/heidi-dang/computer.git "$stage/computer" "$backend"
 checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugin" "$plugin"
-(cd "$stage/computer" && uv sync --frozen --all-extras)
-(cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build)
+[[ "$(node -p 'process.versions.node.split(".")[0]')" == 22 ]] || { echo 'Node 22 required' >&2; exit 69; }
+(cd "$stage/computer" &&
+ npm ci --prefix cptr/frontend &&
+ npm --prefix cptr/frontend run build:clean &&
+ uv sync --frozen --all-extras --group dev &&
+ CPTR_DATA_DIR="$stage/test-data" .venv/bin/python -m pytest -q)
+(cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && npm run check:cross-repo-contract)
 printf '%s\n' "$backend $plugin" >"$stage/build-complete"
 echo 'Staged build complete; activation requires separate qualification.'
