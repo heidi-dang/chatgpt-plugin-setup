@@ -2,6 +2,9 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import json
+import os
 
 spec = importlib.util.spec_from_file_location("coordinator", Path(__file__).resolve().parents[1] / "oneclick/transaction-coordinator.py")
 mod = importlib.util.module_from_spec(spec)
@@ -127,6 +130,65 @@ class BoundaryTests(unittest.TestCase):
     def test_invalid_payload_rejected(self):
         with self.assertRaises(mod.rb.RollbackError):
             self.tx().begin({"a": b"A", "b": "B"})
+
+class AdditionalTests(unittest.TestCase):
+    setUp = BoundaryTests.setUp
+    tx = BoundaryTests.tx
+    interrupt = BoundaryTests.interrupt
+    def test_fsync_failure_before_commit(self):
+        with patch.object(mod.rb, "sync_directory", side_effect=OSError("injected fsync")):
+            with self.assertRaises(OSError):
+                self.tx().begin({"a": b"A", "b": b"B"})
+        self.assertEqual(self.tx().recover(), "rolled-back")
+
+    def test_commit_recovery_fsync_failure(self):
+        def fault(point):
+            if point == "global:commit":
+                raise Crash(point)
+        with self.assertRaises(Crash):
+            self.tx(fault).begin({"a": b"A", "b": b"B"})
+        with patch.object(mod.rb, "sync_directory", side_effect=OSError("injected fsync")):
+            with self.assertRaises(OSError):
+                self.tx().recover()
+        self.assertEqual(self.tx().recover(), "committed")
+
+    def test_legacy_journal_refused(self):
+        self.interrupt()
+        p = self.root / "state/child-0/rollback.json"
+        doc = json.loads(p.read_text())
+        doc["version"] = 1
+        del doc["binding"]
+        p.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(mod.rb.RollbackError, "Legacy journal"):
+            self.tx().recover()
+        self.assertEqual((self.root / "destination/a").read_bytes(), b"A")
+
+    def test_child_guard_before_parent_journal(self):
+        with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):
+            self.tx().children[0].begin(b"A")
+
+    def test_corrupt_parent_journal(self):
+        self.interrupt()
+        (self.root / "state/coordinator.json").write_text("invalid")
+        with self.assertRaises(ValueError):
+            self.tx().recover()
+
+    def test_symlink_parent_journal(self):
+        outside = self.root / "outside"
+        outside.write_text("keep")
+        (self.root / "state/coordinator.json").symlink_to(outside)
+        with self.assertRaises(OSError):
+            self.tx().recover()
+        self.assertEqual(outside.read_text(), "keep")
+
+    def test_successful_multi_file_commit(self):
+        self.assertEqual(self.tx().begin({"a": b"A", "b": b"B"}), "committed")
+        self.assertEqual(self.tx().recover(), "committed")
+
+    def test_reuse_rejected(self):
+        self.tx().begin({"a": b"A", "b": b"B"})
+        with self.assertRaises(mod.rb.RollbackError):
+            self.tx().begin({"a": b"X", "b": b"Y"})
 
 if __name__ == "__main__":
     unittest.main()

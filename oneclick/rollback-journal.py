@@ -85,7 +85,7 @@ class Transaction:
 
     @contextlib.contextmanager
     def locked(self):
-        if self.state.name.startswith('child-') and (self.state.parent / 'coordinator.json').exists():
+        if self.state.name.startswith('child-'):
             if self.parent_guard is None or not self.parent_guard():
                 raise RollbackError('Parent coordinator authorization required')
         fd = os.open(self.lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -104,6 +104,8 @@ class Transaction:
             os.close(fd)
 
     def validate(self, doc):
+        if isinstance(doc, dict) and doc.get('version') == 1:
+            raise RollbackError('Legacy journal lacks directory binding; preserve workspace and use pinned C1 recovery only after manual identity verification')
         if not isinstance(doc, dict) or set(doc) != {"version", "transaction", "phase", "target", "identity", "digest", "binding"}:
             raise RollbackError("Invalid rollback journal shape")
         if (type(doc["version"]) is not int or doc["version"] != 2
@@ -147,7 +149,12 @@ class Transaction:
         tmp = self.state / (".rollback-" + uuid.uuid4().hex)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
-            os.write(fd, payload)
+            view = memoryview(payload)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise OSError('Short journal write')
+                view = view[written:]
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -282,6 +289,8 @@ class Transaction:
                 raise RollbackError("Foreign staged file: refusing removal")
             staged.unlink()
             sync_directory(self.state)
+        sync_directory(self.target_dir)
+        sync_directory(self.state)
         self.transition("rolled-back")
         return True
 

@@ -1,4 +1,5 @@
 """C2 isolated multi-file coordinator. No privileged or live-host operations."""
+import contextlib
 import importlib.util
 import json
 import os
@@ -74,7 +75,7 @@ class Coordinator:
         rb.sync_directory(self.state)
         self.fault("global:" + phase)
 
-    @__import__('contextlib').contextmanager
+    @contextlib.contextmanager
     def locked(self):
         with self.guard.locked():
             self.active = True
@@ -109,6 +110,7 @@ class Coordinator:
             self.save("rollback")
             phase = "rollback"
         if phase == "rollback":
+            rb.sync_directory(self.state)
             for c in reversed(self.children):
                 c.rollback()
             self.save("rolled-back")
