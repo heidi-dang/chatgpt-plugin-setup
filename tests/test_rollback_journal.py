@@ -1,0 +1,151 @@
+"""C1 isolated durable publication/rollback interruption regressions."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+SPEC = importlib.util.spec_from_file_location("rollback", Path(__file__).resolve().parents[1] / "oneclick/rollback-journal.py")
+MOD = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MOD)
+
+
+class Crash(BaseException):
+    pass
+
+
+class RollbackTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "journal"
+        self.dest = self.root / "destination"
+        self.state.mkdir(mode=0o700)
+        self.dest.mkdir(mode=0o700)
+
+    def make(self, fault=None):
+        return MOD.Transaction(self.state, self.dest, "artifact.txt", fault=fault)
+
+    def crash_on(self, point):
+        def fault(at):
+            if at == point:
+                raise Crash(at)
+        return fault
+
+    def test_committed_publication_is_preserved(self):
+        tx = self.make()
+        tx.begin(b"committed")
+        self.assertEqual((self.dest / "artifact.txt").read_bytes(), b"committed")
+        with self.assertRaisesRegex(MOD.RollbackError, "Committed publication"):
+            tx.rollback()
+
+    def test_planned_crash_is_rolled_back(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:planned")).begin(b"payload")
+        self.assertTrue(self.make().rollback())
+        self.assertFalse((self.dest / "artifact.txt").exists())
+        self.assertFalse(self.make().rollback())
+
+    def test_after_stage_crash_discards_private_stage(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_stage")).begin(b"payload")
+        self.make().rollback()
+        self.assertEqual(list(self.state.glob("payload-*")), [])
+
+    def test_after_publish_crash_removes_only_owned_file(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        self.assertTrue((self.dest / "artifact.txt").exists())
+        self.make().rollback()
+        self.assertFalse((self.dest / "artifact.txt").exists())
+
+    def test_crash_during_rollback_is_resumable(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_target_removal")).rollback()
+        self.assertTrue(self.make().rollback())
+        self.assertEqual(self.make().read()["phase"], "rolled-back")
+
+    def test_foreign_replacement_is_preserved(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        target = self.dest / "artifact.txt"
+        target.unlink()
+        target.write_bytes(b"foreign")
+        with self.assertRaisesRegex(MOD.RollbackError, "Foreign or modified"):
+            self.make().rollback()
+        self.assertEqual(target.read_bytes(), b"foreign")
+
+    def test_in_place_modification_is_preserved(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        target = self.dest / "artifact.txt"
+        target.write_bytes(b"changed")
+        with self.assertRaisesRegex(MOD.RollbackError, "Foreign or modified"):
+            self.make().rollback()
+        self.assertEqual(target.read_bytes(), b"changed")
+
+    def test_journal_symlink_is_refused(self):
+        outside = self.root / "outside"
+        outside.write_text("keep")
+        (self.state / MOD.JOURNAL).symlink_to(outside)
+        with self.assertRaises(OSError):
+            self.make().rollback()
+        self.assertEqual(outside.read_text(), "keep")
+
+    def test_after_published_intent_recovers_before_publication(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:published")).begin(b"payload")
+        self.assertFalse((self.dest / "artifact.txt").exists())
+        self.make().rollback()
+        self.assertEqual(list(self.state.glob("payload-*")), [])
+
+    def test_invalid_transition_is_rejected(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:planned")).begin(b"payload")
+        tx = self.make()
+        tx.doc = tx.read()
+        with self.assertRaisesRegex(MOD.RollbackError, "Invalid rollback transition"):
+            tx.transition("committed")
+
+    def test_corrupt_journal_fails_closed(self):
+        (self.state / MOD.JOURNAL).write_text("not json")
+        (self.state / MOD.JOURNAL).chmod(0o600)
+        with self.assertRaisesRegex(MOD.RollbackError, "Malformed"):
+            self.make().rollback()
+
+    def test_symlink_target_is_preserved(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        target = self.dest / "artifact.txt"
+        target.unlink()
+        outside = self.root / "outside"
+        outside.write_text("keep")
+        target.symlink_to(outside)
+        with self.assertRaisesRegex(MOD.RollbackError, "Foreign or modified"):
+            self.make().rollback()
+        self.assertEqual(outside.read_text(), "keep")
+
+    def test_untrusted_state_directory_fails_closed(self):
+        self.state.chmod(0o777)
+        with self.assertRaisesRegex(MOD.RollbackError, "Untrusted private directory"):
+            self.make()
+
+    def test_invalid_phase_and_identity_fail_closed(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_publish")).begin(b"payload")
+        journal = self.state / MOD.JOURNAL
+        document = json.loads(journal.read_text())
+        document["phase"] = "committed"
+        document["identity"] = None
+        journal.write_text(json.dumps(document))
+        journal.chmod(0o600)
+        with self.assertRaisesRegex(MOD.RollbackError, "Inconsistent"):
+            self.make().rollback()
+
+
+if __name__ == "__main__":
+    unittest.main()
