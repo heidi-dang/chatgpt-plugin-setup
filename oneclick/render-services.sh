@@ -11,7 +11,7 @@ if [[ -x /opt/cptr-toolchain/bin/node ]]; then
   node=/opt/cptr-toolchain/bin/node
 fi
 umask 077
-mkdir -- "$2"
+mkdir -m 0700 -- "$2"
 cat >"$2/cptr-backend.service" <<EOF
 [Unit]
 Description=CPTR backend
@@ -55,4 +55,5 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
+chmod 0600 -- "$2/cptr-backend.service" "$2/cptr-mcp.service"
 echo 'Service definitions staged; activation is not authorized by this command.'

@@ -15,7 +15,7 @@ def snapshot(release, bundle, uid):
     for path in (bundle, *bundle.rglob("*")):
         info = path.lstat()
         if info.st_uid != uid or info.st_mode & 0o022:
-            raise ValueError("Unsafe bundle ownership or mode")
+            raise ValueError(f"Unsafe bundle ownership or mode: {str(path.relative_to(bundle))!r}, uid={info.st_uid}, expected_uid={uid}, mode={stat.S_IMODE(info.st_mode):04o}")
         if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
             raise ValueError("Unsafe bundle entry")
         if path == bundle or path == bundle / RECORD:

@@ -25,6 +25,10 @@ class ResumeTests(unittest.TestCase):
             (release/"build-complete").write_text("fixture")
             for name in ("backend.env","STATUS","tunnel.zip","tunnel-client"):
                 (bundle/name).write_text("fixture")
+            (bundle/"STATUS").chmod(0o662)
+            with self.assertRaisesRegex(ValueError, r"STATUS.*mode=0662"):
+                mod.integrity.seal(release, bundle)
+            (bundle/"STATUS").chmod(0o600)
             mod.integrity.seal(release, bundle)
             (bundle/"STATUS").write_text("changed")
             with self.assertRaises(ValueError):

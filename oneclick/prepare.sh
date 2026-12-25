@@ -38,6 +38,7 @@ else
 fi
 python3 "$base/extract-tunnel.py" "$tmp/tunnel.zip" "$tmp/tunnel-client"
 printf '%s\n' 'UNQUALIFIED: runtime authorization and sandbox checks required' > "$tmp/STATUS"
+chmod 0600 -- "$tmp/tunnel.zip" "$tmp/STATUS"
 python3 "$base/bundle_integrity.py" seal "$release" "$tmp"
 mv -T --no-clobber -- "$tmp" "$dest"
 [[ ! -d "$tmp" ]] || exit 73
