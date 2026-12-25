@@ -76,6 +76,7 @@ class Transaction:
         inspect_directory(self.target_dir, self.uid)
         if self.state.resolve(strict=True) == self.target_dir.resolve(strict=True):
             raise RollbackError("State and destination must differ")
+        self.binding = {"state": identity(self.state.lstat()), "destination": identity(self.target_dir.lstat())}
         self.target = self.target_dir / name
         self.journal = self.state / JOURNAL
         self.lock = self.state / LOCK
@@ -90,14 +91,19 @@ class Transaction:
                     or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
                 raise RollbackError("Untrusted rollback lock")
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for path, key in ((self.state, "state"), (self.target_dir, "destination")):
+                inspect_directory(path, self.uid)
+                if identity(path.lstat()) != self.binding[key]:
+                    raise RollbackError("Directory identity changed")
             yield
         finally:
             os.close(fd)
 
     def validate(self, doc):
-        if not isinstance(doc, dict) or set(doc) != {"version", "transaction", "phase", "target", "identity", "digest"}:
+        if not isinstance(doc, dict) or set(doc) != {"version", "transaction", "phase", "target", "identity", "digest", "binding"}:
             raise RollbackError("Invalid rollback journal shape")
-        if (type(doc["version"]) is not int or doc["version"] != 1
+        if (type(doc["version"]) is not int or doc["version"] != 2
+                or doc["binding"] != self.binding
                 or not isinstance(doc["transaction"], str) or not TX_RE.fullmatch(doc["transaction"])
                 or doc["phase"] not in STATES or doc["target"] != self.name
                 or (doc["identity"] is not None and not check_identity(doc["identity"]))
@@ -196,7 +202,7 @@ class Transaction:
                 raise RollbackError("Existing rollback journal: recover explicitly")
             if os.path.lexists(self.target):
                 raise RollbackError("Refusing to replace existing destination")
-            self.doc = {"version": 1, "transaction": uuid.uuid4().hex,
+            self.doc = {"version": 2, "binding": self.binding, "transaction": uuid.uuid4().hex,
                         "phase": "planned", "target": self.name, "identity": None, "digest": None}
             self.save()
             self.transition("publishing")
