@@ -22,6 +22,8 @@ def extract(archive, dest, allowed=None):
                     continue
                 parts = ("bin", parts[0])
             target = dest.joinpath(*parts)
+            if not target.parent.resolve().is_relative_to(dest.resolve()):
+                raise ValueError("unsafe archive parent")
             if target in seen:
                 raise ValueError("duplicate archive member")
             seen.add(target)
