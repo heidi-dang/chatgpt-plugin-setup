@@ -32,7 +32,8 @@ bash "$base/verify-client.sh" "$node_archive" "$node_sha" "$tmp/node.tar.xz"
 bash "$base/verify-client.sh" "$uv_archive" "$uv_sha" "$tmp/uv.tar.gz"
 python3 -I "$base/extract-toolchain.py" "$tmp/node.tar.xz" "$tmp/uv.tar.gz" "$tmp/tree"
 [[ "$("$tmp/tree/bin/node" -p 'process.versions.node.split(".")[0]')" == 22 ]] || exit 65
-[[ "$("$tmp/tree/bin/uv" --version)" == 'uv 0.12.10' ]] || exit 65
+uv_version="$("$tmp/tree/bin/uv" --version)"
+bash "$base/check-uv-version.sh" "$uv_version"
 chmod -R a+rX,go-w "$tmp/tree"
 python3 -I "$base/toolchain-provenance.py" seal "$tmp/tree" "$node_sha" "$uv_sha"
 python3 -I "$base/toolchain-provenance.py" publish "$tmp/tree" "$dest"

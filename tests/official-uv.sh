@@ -18,5 +18,5 @@ extract(sys.argv[2], Path(sys.argv[3]), {"uv", "uvx"})
 PY
 version="$(timeout 20 "$tmp/tree/bin/uv" --version)"
 printf 'Official UV SHA256: %s\nOfficial UV version: %s\n' "$digest" "$version"
-[[ "$version" == 'uv 0.12.10' ]]
+bash "$base/oneclick/check-uv-version.sh" "$version"
 echo 'Official pinned UV acquisition, extraction and strict version check passed'

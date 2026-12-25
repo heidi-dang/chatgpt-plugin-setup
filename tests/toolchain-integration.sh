@@ -104,7 +104,14 @@ tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
 u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
 reject install_fixture "$n"
 test ! -e /opt/cptr-toolchain
-printf '#!/bin/sh\necho uv 0.12.10\n' >"$tmp/uv/root/uv"
+for invalid in 'uv 0.12.11 (x86_64-unknown-linux-gnu)' 'uv 0.12.10 (aarch64-unknown-linux-gnu)' 'uv 0.12.10 (x86_64-unknown-linux-musl)' 'uv 0.12.10 (x86_64-unknown-linux-gnu) extra'; do
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$invalid" >"$tmp/uv/root/uv"
+  tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
+  u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
+  reject install_fixture "$n"
+  test ! -e /opt/cptr-toolchain
+done
+printf '#!/bin/sh\nprintf "%%s\\n" "uv 0.12.10 (x86_64-unknown-linux-gnu)"\n' >"$tmp/uv/root/uv"
 tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
 u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
 test ! -e /opt/cptr-toolchain
