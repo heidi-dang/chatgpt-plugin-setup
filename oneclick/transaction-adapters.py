@@ -12,14 +12,19 @@ spec.loader.exec_module(mod)
 NAMES = ("backend.env", "mcp.env", "cptr-backend.service", "cptr-mcp.service")
 
 def install(root, bundle):
-    root, bundle = Path(root), Path(bundle)
+    root, bundle = Path(root).absolute(), Path(bundle).absolute()
+    if os.geteuid() == 0:
+        raise ValueError('Isolated installer requires non-root owner')
+    mod.rb.inspect_directory(root, os.geteuid())
+    if root == bundle or root in bundle.parents or bundle in root.parents:
+        raise ValueError('Bundle and workspace must be separate')
     mod.rb.inspect_directory(bundle, os.geteuid())
     payloads = {}
     for name in NAMES:
         fd = os.open(bundle / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
                 raise ValueError("Untrusted isolated bundle file")
             payloads[name] = stream.read(1048577)
             if len(payloads[name]) > 1048576:
