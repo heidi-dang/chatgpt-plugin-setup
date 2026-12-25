@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Prepare a private deployment bundle, without modifying the host.
-[[ $# == 3 ]] || { echo 'Usage: prepare.sh BUILT_RELEASE BACKEND_TOKEN NEW_BUNDLE' >&2; exit 64; }
+[[ $# == 3 || $# == 4 ]] || { echo 'Usage: prepare.sh BUILT_RELEASE BACKEND_TOKEN NEW_BUNDLE [--offline-test]' >&2; exit 64; }
 [[ "$(id -u)" != 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release="$(realpath -e "$1")"
@@ -18,8 +18,19 @@ tmp="$(mktemp -d "$parent/.prepare.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 bash "$base/render-services.sh" "$release" "$tmp/units"
 python3 "$base/render-mcp-env.py" "$token" "$tmp/mcp.env"
-bash "$base/acquire-tunnel.sh" "$tmp/tunnel.zip"
+if [[ "${4:-}" == --offline-test ]]; then
+  python3 - "$tmp/tunnel.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("tunnel-client", "#!/bin/sh\nexit 78\n")
+PY
+elif [[ $# == 3 ]]; then
+  bash "$base/acquire-tunnel.sh" "$tmp/tunnel.zip"
+else
+  exit 64
+fi
 python3 "$base/extract-tunnel.py" "$tmp/tunnel.zip" "$tmp/tunnel-client"
 printf '%s\n' 'UNQUALIFIED: runtime authorization and sandbox checks required' > "$tmp/STATUS"
-mv -T -- "$tmp" "$dest"
+mv -T --no-clobber -- "$tmp" "$dest"
+[[ ! -d "$tmp" ]] || exit 73
 echo "Prepared bundle: $dest (not activated)"
