@@ -42,6 +42,19 @@ class ResumeTests(unittest.TestCase):
             (bundle/"link").symlink_to(token)
             with self.assertRaises(ValueError):
                 mod.validate(release, token, os.getuid())
+            (bundle/"link").unlink()
+            other = release/"other-token"
+            other.write_bytes(env.read_bytes())
+            token.unlink()
+            token.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "Unsafe recovery token"):
+                mod.validate(release, token, os.getuid())
+            token.unlink()
+            token.write_bytes(env.read_bytes())
+            bundle.rename(release/"saved-bundle")
+            bundle.symlink_to(release/"saved-bundle", target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "Recovery bundle must be an existing directory"):
+                mod.validate(release, token, os.getuid())
 
 if __name__ == "__main__":
     unittest.main()
