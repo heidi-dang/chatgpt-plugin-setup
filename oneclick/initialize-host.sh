@@ -3,6 +3,7 @@ set -euo pipefail
 # Initialize an already provisioned fresh development host. No service activation.
 [[ $# == 1 ]] || { echo 'Usage: initialize-host.sh ROOT_OWNED_RELEASE' >&2; exit 64; }
 [[ "$(id -u)" == 0 ]] || exit 77
+base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/opt/cptr/releases/[a-zA-Z0-9_-]+$ ]] || exit 65
 [[ -f "$release/build-complete" && -x "$release/computer/.venv/bin/python" ]] || exit 66
