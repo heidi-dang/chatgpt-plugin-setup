@@ -57,5 +57,11 @@ def probe(env_path):
 if __name__ == "__main__":
     try:
         probe(sys.argv[1])
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"MCP readiness failed: HTTP status {error.code}")
+    except (TimeoutError, urllib.error.URLError):
+        raise SystemExit("MCP readiness failed: transport unavailable or timed out")
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit("MCP readiness failed: invalid protocol response or configuration")
     except Exception:
         raise SystemExit("MCP readiness failed; inspect protected service diagnostics")
