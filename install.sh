@@ -2,7 +2,7 @@
 set -euo pipefail
 # Initial bootstrap: intentionally refuses deployment until release qualification.
 if [[ "${1:-}" == --help ]]; then
-  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation.'
+  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts.'
   exit 0
 fi
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,6 +12,10 @@ fi
 if [[ "${1:-}" == --stage ]]; then
   shift
   exec bash "$base/oneclick/stage.sh" "$@"
+fi
+if [[ "${1:-}" == --prepare ]]; then
+  shift
+  exec bash "$base/oneclick/prepare.sh" "$@"
 fi
 echo 'Installation blocked: no signed, qualified zero-domain release tuple yet.' >&2
 exit 78
