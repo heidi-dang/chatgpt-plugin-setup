@@ -192,6 +192,32 @@ DEPS
 printf '#!/bin/bash\nexit 99\n' >"$tmp/bootstrap/acquire-toolchain.sh"
 # Journal path exercises resume without real host mutation.
 touch "$tmp/bootstrap/journal"
+# Inject actual fsync failure inside the recovery process, not a fake CLI exit.
+cat >"$tmp/hooks/recovery-fsync.py" <<'PY'
+import os, runpy, sys
+original = os.fsync
+def fail_parent(fd):
+    if os.readlink("/proc/self/fd/" + str(fd)) == "/opt":
+        raise OSError("injected persistent destination parent fsync failure")
+    return original(fd)
+os.fsync = fail_parent
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+cat >"$tmp/hooks/python3" <<'HOOK'
+#!/bin/bash
+set -eu
+if [[ "${1:-}" == -I && "${2:-}" == */toolchain-provenance.py && "${3:-}" == recover ]]; then
+  exec /usr/bin/python3 -I "$(dirname "$0")/recovery-fsync.py" "${@:2}"
+fi
+exec /usr/bin/python3 "$@"
+HOOK
+for attempt in 1 2; do
+  reject env PATH="$tmp/hooks:$PATH" bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$n" "$u"
+  test ! -e "$tmp/bootstrap/dispatch"
+  verify "$n"
+done
+echo 'Persistent recovery fsync failure blocked bootstrap dispatch twice'
 bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$n" "$u"
 test "$(cat "$tmp/bootstrap/dispatch")" = --resume-host-provisioning
 reject bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$bad" "$u"
