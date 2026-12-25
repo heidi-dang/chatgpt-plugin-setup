@@ -82,13 +82,32 @@ class DatabaseResumeAdapter:
         if set(self.workspace.iterdir()) != {self.path}:
             raise ValueError("Ambiguous snapshot directory")
         validate = runpy.run_path(str(Path(__file__).with_name("sqlite-restore.py")))["validate"]
-        with __import__("contextlib").closing(sqlite3.connect(self.path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        with __import__("contextlib").closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
             if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise ValueError("Snapshot integrity failure")
             validate(db)
-        if mod.rb.identity(self.path.lstat()) != mod.rb.identity(info):
+        after = self.path.lstat()
+        if (mod.rb.identity(after) != mod.rb.identity(info)
+                or (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                or set(self.workspace.iterdir()) != {self.path}):
             raise ValueError("Snapshot changed")
         return "verified"
+
+
+def qualify_recovery(root, *, host=None, database=None):
+    """Resolve file decision first; verify independent prerequisites only on commit.
+
+    Host resume remains explicit and separate: no implicit privileged effects.
+    A failed prerequisite never reverses a durable file commit.
+    """
+    outcome = recover(root)
+    if outcome != "committed":
+        return outcome
+    if host is not None:
+        host.verify()
+    if database is not None:
+        database.resume()
+    return "verified"
 
 
 if __name__ == "__main__":

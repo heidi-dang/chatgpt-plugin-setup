@@ -132,5 +132,29 @@ class ResumeAdapterTests(unittest.TestCase):
             self.assertEqual(adapter.DatabaseResumeAdapter(tmp, p.name).resume(), "verified")
             self.assertEqual(p.read_bytes(), before)
 
+class QualificationTests(unittest.TestCase):
+    setUp = AdapterTests.setUp
+    def test_qualification_order(self):
+        from unittest.mock import Mock, call
+        resources = Mock()
+        adapter.install(self.root, self.bundle)
+        self.assertEqual(adapter.qualify_recovery(self.root, host=resources.host, database=resources.database), "verified")
+        self.assertEqual(resources.mock_calls, [call.host.verify(), call.database.resume()])
+
+    def test_no_decision_no_resource_effect(self):
+        from unittest.mock import Mock
+        resources = Mock()
+        self.assertEqual(adapter.qualify_recovery(self.root, host=resources.host, database=resources.database), "none")
+        self.assertEqual(resources.mock_calls, [])
+
+    def test_failed_prerequisite_preserves_commit(self):
+        from unittest.mock import Mock
+        host = Mock()
+        host.verify.side_effect = ValueError("fixture")
+        adapter.install(self.root, self.bundle)
+        with self.assertRaises(ValueError):
+            adapter.qualify_recovery(self.root, host=host)
+        self.assertEqual(adapter.recover(self.root), "committed")
+
 if __name__ == "__main__":
     unittest.main()
