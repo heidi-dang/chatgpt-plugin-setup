@@ -48,3 +48,6 @@ At 0a146ce4 all four CI jobs passed (bootstrap 51803871445, integration 51803871
 
 ## Recovery gate follow-up
 3848d510: both bootstrap jobs 160156455234 and 160156455457 passed actual SIGKILL boundary tests. Full build still running at observation. Added actual bootstrap resume dispatch with mocked host journal/provisioning boundary, digest/version/tampering rejection; not equivalent to full real-host resume. New CI pending.
+
+## Real host resume integration follow-up
+ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA reported five shell suites and 49 Python tests passed, syntax exit 0, clean checkout. Full build 51805112859 running at observation. Added unified bootstrap against real committed host journal/accounts and synthetic toolchain in private mount namespace; exact-SHA CI pending. Interrupted account recovery through unified bootstrap and real VPS power-loss qualification remain open.

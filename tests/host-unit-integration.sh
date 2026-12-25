@@ -59,6 +59,38 @@ transaction_lock_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.l
 before_resume="$(resource_fingerprint)"
 bash "$base/install.sh" --resume-host-provisioning
 [[ "$(resource_fingerprint)" == "$before_resume" ]]
+# Real host journal/account resume through the unified bootstrap, using
+# synthetic archives in a private /opt mount and the real host paths.
+# Bind the existing /opt/cptr tree into the private mount to preserve identity.
+export CPTR_TEST_BASE="$base"
+unshare --mount --propagation private bash -s <<'BOOTSTRAP'
+set -euo pipefail
+tmp="$(mktemp -d)"
+trap 'umount /opt/cptr 2>/dev/null || true; umount /opt 2>/dev/null || true; umount "$tmp/host" 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/host"
+mount --bind /opt/cptr "$tmp/host"
+mount -t tmpfs -o mode=0755 tmpfs /opt
+mkdir /opt/cptr
+mount --bind "$tmp/host" /opt/cptr
+mkdir -p "$tmp/node/root/bin" "$tmp/uv/root" "$tmp/source"
+cp -a "$CPTR_TEST_BASE/oneclick/." "$tmp/source/"
+chown -R root:root "$tmp/source"
+chmod -R go-w "$tmp/source"
+printf '#!/bin/sh\ncase "$2" in *split*) echo 22;; *) echo 22.1.0;; esac\n' > "$tmp/node/root/bin/node"
+printf '#!/bin/sh\necho uv 0.12.10\n' > "$tmp/uv/root/uv"
+chmod 755 "$tmp/node/root/bin/node" "$tmp/uv/root/uv"
+tar -C "$tmp/node" -cJf "$tmp/node.tar.xz" root
+tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
+n="$(sha256sum "$tmp/node.tar.xz" | cut -d' ' -f1)"
+u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
+bash "$tmp/source/install-toolchain.sh" "$tmp/node.tar.xz" "$n" "$tmp/uv.tar.gz" "$u"
+bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u"
+if bash "$tmp/source/bootstrap-development.sh" 22.2.0 "$n" "$u"; then exit 1; fi
+printf '\n# tampered\n' >> /opt/cptr-toolchain/bin/node
+if bash "$tmp/source/bootstrap-development.sh" 22.1.0 "$n" "$u"; then exit 1; fi
+echo 'Unified bootstrap validated actual committed host journal and account resume'
+BOOTSTRAP
+[[ "$(resource_fingerprint)" == "$before_resume" ]]
 bundle=/opt/cptr/releases/qualification-fixture/bundle
 install -d -m 0700 "$bundle/units"
 printf 'TOKEN=fixture-only\n' > "$bundle/mcp.env"
