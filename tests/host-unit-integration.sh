@@ -3,19 +3,36 @@ set -euo pipefail
 # Run only on a disposable GitHub-hosted runner with a real systemd manager.
 [[ "${GITHUB_ACTIONS:-}" == true && "${1:-}" == --ephemeral-ci && "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-bash "$base/install.sh" --provision-fresh-host
+umask 077
+# GitHub-hosted runners can have a writable /opt. Simulate fresh Ubuntu
+# permissions only on this disposable runner, and restore them on exit.
+opt_mode="$(stat -c %a /opt)"
+opt_owner="$(stat -c %u:%g /opt)"
+provisioned=0
 cleanup() {
+  local rc=$?
+  trap - EXIT
+  set +e
+  if (( provisioned )); then
   rm -f /etc/systemd/system/cptr-backend.service /etc/systemd/system/cptr-mcp.service
   systemctl daemon-reload
   rm -f /etc/cptr/mcp.env
   rm -rf /opt/cptr/releases/qualification-fixture
   rmdir /etc/cptr /opt/cptr/releases /opt/cptr /var/lib/cptr/data /var/lib/cptr/mcp /var/lib/cptr
   userdel cptr
-  groupdel cptr
+  if getent group cptr >/dev/null; then groupdel cptr; fi
   rm -f /var/lib/cptr-oneclick/lock
   rmdir /var/lib/cptr-oneclick
+  fi
+  chown "$opt_owner" /opt
+  chmod "$opt_mode" /opt
+  exit "$rc"
 }
 trap cleanup EXIT
+chown root:root /opt
+chmod go-w /opt
+bash "$base/install.sh" --provision-fresh-host
+provisioned=1
 [[ "$(stat -c '%U:%G:%a' /var/lib/cptr/data)" == cptr:cptr:700 ]]
 [[ "$(stat -c '%U:%G:%a' /etc/cptr)" == root:cptr:750 ]]
 if bash "$base/install.sh" --provision-fresh-host; then exit 1; fi
