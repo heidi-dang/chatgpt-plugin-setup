@@ -184,8 +184,9 @@ test "$(tail -n 1 "$tmp/cleanup-order-output")" = 'Verified toolchain installed 
 verify "$n"
 rm -rf -- /opt/cptr-toolchain
 echo 'Staging cleanup fsync failure, original status and delayed success tested'
+# Reuse the owned fixture hooks directory created by cleanup fault injection.
 # Inject SIGKILL before/after atomic publication using a test-only PATH wrapper.
-mkdir "$tmp/hooks"
+mkdir -p "$tmp/hooks"
 cat >"$tmp/hooks/python3" <<'HOOK'
 #!/bin/bash
 set -eu
