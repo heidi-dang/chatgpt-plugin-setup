@@ -48,7 +48,7 @@ jobs:
           # Check the actual interpreter as the service identity before initialization.
           sudo runuser -u cptr -- "$release/computer/.venv/bin/python" -c 'import sys; print(sys.version)'
           # Exercise the pinned backend's real token + DB identity recovery contract.
-          sudo runuser -u cptr -- "$release/computer/.venv/bin/python" "$GITHUB_WORKSPACE/tests/backend-bootstrap-integration.py"
+          sudo runuser -u cptr -- env PYTHONDONTWRITEBYTECODE=1 "$release/computer/.venv/bin/python" "$GITHUB_WORKSPACE/tests/backend-bootstrap-integration.py"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local

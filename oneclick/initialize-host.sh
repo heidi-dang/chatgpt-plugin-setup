@@ -41,14 +41,16 @@ config_identity="$(stat -c '%U:%G:%a' /etc/cptr)"
   exit 65
 }
 token=/var/lib/cptr/data/oneclick-bootstrap.env
+python="$release/computer/.venv/bin/python"
 # This pinned command validates both the staged token file and the matching
 # database user/key on every invocation. Its existing-token path refuses to
 # rotate credentials and its DB recovery path fails closed on partial/mismatched
 # identity state.
-runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data \
-  "$release/computer/.venv/bin/python" -m cptr.oneclick_bootstrap --fresh --output "$token"
-# The backend fsyncs the credential file; also persist the directory entry so
-# an interruption cannot lose the staged name after the DB transaction commits.
+runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data PYTHONDONTWRITEBYTECODE=1 \
+  "$python" -c 'import sys; from cptr.oneclick_bootstrap import load_or_create_token; load_or_create_token(sys.argv[1])' "$token"
+# Persist the credential directory entry before the backend can commit its
+# matching database identity. This closes the power-loss window between those
+# two stores while keeping both operations owned by the service account.
 python3 -I - <<'PY'
 import os
 
@@ -58,4 +60,6 @@ try:
 finally:
     os.close(fd)
 PY
+runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data PYTHONDONTWRITEBYTECODE=1 \
+  "$python" -m cptr.oneclick_bootstrap --fresh --output "$token"
 echo 'Pinned backend bootstrap identity initialized or verified; configuration installation remains transactional.'
