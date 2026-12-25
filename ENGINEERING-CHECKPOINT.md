@@ -262,3 +262,5 @@ Implementation 7acea2f57369bb1a975ac0ebe4579af9d55f0528. Bootstrap 51829903325: 
 | coordinator global:committed | Same interruption assertions; expected committed |
 
 Audit limitations: generated scenarios share one assertion body; legacy helper checks all three operations reject and preserve journal/target bytes. Adapter host tests use mocks, database uses synthetic schema. Several refusal cases assert exception only, not complete workspace preservation. No physical power-loss or live-host rollback qualification. Inventory is not proof of exhaustive invariant coverage. Acceptance withheld pending cross-build and resolution of audit limitations.
+
+Audit follow-up: strengthened five existing refusal cases (independent rollback, wrong manifest, invalid payload, child guard, reuse) with destination preservation or absence and journal absence where applicable. No production code change. Documentation bootstrap 51830392118 passed both OS; implementation cross-build 51829903322 Ubuntu24 passed genuine pinned SQLite round trip, Ubuntu22 pending. New test revision requires fresh gates; acceptance withheld.

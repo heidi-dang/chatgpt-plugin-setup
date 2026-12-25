@@ -81,6 +81,8 @@ class BoundaryTests(unittest.TestCase):
         self.interrupt()
         with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):
             self.tx().children[0].rollback()
+        self.assertEqual((self.root / "destination/a").read_bytes(), b"A")
+        self.assertEqual((self.root / "destination/b").read_bytes(), b"B")
 
     def test_concurrent_recovery_blocked(self):
         with self.tx().locked():
@@ -124,6 +126,8 @@ class BoundaryTests(unittest.TestCase):
         self.interrupt()
         with self.assertRaises(mod.rb.RollbackError):
             mod.Coordinator(self.root, ("b", "a")).recover()
+        self.assertEqual((self.root / "destination/a").read_bytes(), b"A")
+        self.assertEqual((self.root / "destination/b").read_bytes(), b"B")
 
     def test_empty_recovery(self):
         self.assertEqual(self.tx().recover(), "none")
@@ -135,6 +139,8 @@ class BoundaryTests(unittest.TestCase):
     def test_invalid_payload_rejected(self):
         with self.assertRaises(mod.rb.RollbackError):
             self.tx().begin({"a": b"A", "b": "B"})
+        self.assertEqual(list((self.root / "destination").iterdir()), [])
+        self.assertFalse((self.root / "state/coordinator.json").exists())
 
 class AdditionalTests(unittest.TestCase):
     setUp = BoundaryTests.setUp
@@ -176,6 +182,8 @@ class AdditionalTests(unittest.TestCase):
     def test_child_guard_before_parent_journal(self):
         with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):
             self.tx().children[0].begin(b"A")
+        self.assertEqual(list((self.root / "destination").iterdir()), [])
+        self.assertFalse((self.root / "state/child-0/rollback.json").exists())
 
     def test_corrupt_parent_journal(self):
         self.interrupt()
@@ -199,6 +207,8 @@ class AdditionalTests(unittest.TestCase):
         self.tx().begin({"a": b"A", "b": b"B"})
         with self.assertRaises(mod.rb.RollbackError):
             self.tx().begin({"a": b"X", "b": b"Y"})
+        self.assertEqual((self.root / "destination/a").read_bytes(), b"A")
+        self.assertEqual((self.root / "destination/b").read_bytes(), b"B")
 
 class OwnershipTests(unittest.TestCase):
     setUp = BoundaryTests.setUp
