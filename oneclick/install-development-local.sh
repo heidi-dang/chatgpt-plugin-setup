@@ -14,7 +14,7 @@ done
 umask 077
 exec 8>>/var/lib/cptr-oneclick/orchestrate.lock
 flock -n 8 || exit 75
-[[ ! -e "$release/bundle" && ! -L "$release/bundle" ]] || exit 73
+[[ ! -L "$release/bundle" ]] || exit 65
 bash "$base/initialize-host.sh" "$release"
 tmp="$(mktemp -d /var/lib/cptr-oneclick/token.XXXXXXXX)"
 trap 'rm -rf -- "$tmp"' EXIT
@@ -26,6 +26,10 @@ if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o077: rais
 data=os.read(fd,256)
 if not re.fullmatch(rb"CPTR_API_TOKEN=[A-Za-z0-9_-]{64}\n",data): raise SystemExit(65)
 sys.stdout.buffer.write(data)' /var/lib/cptr/data/oneclick-bootstrap.env > "$tmp/token"
-bash "$base/prepare.sh" "$release" "$tmp/token" "$release/bundle" --root-local-qualification
+if [[ -e "$release/bundle" ]]; then
+  python3 -I "$base/validate-resume-bundle.py" "$release" "$tmp/token"
+else
+  bash "$base/prepare.sh" "$release" "$tmp/token" "$release/bundle" --root-local-qualification
+fi
 bash "$base/install-local-units.sh" "$release/bundle"
 echo 'Local installation prepared; activation and production qualification remain gated.'

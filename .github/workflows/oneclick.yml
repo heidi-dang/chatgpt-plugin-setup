@@ -44,3 +44,5 @@ jobs:
         run: bash tests/official-tunnel.sh
 
       - run: python3 tests/test_toolchain.py
+
+      - run: python3 tests/test_resume_bundle.py

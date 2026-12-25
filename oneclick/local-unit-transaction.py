@@ -76,6 +76,18 @@ class Transaction:
 
     def install(self, bundle):
         self.recover()
+        sources = (bundle / "backend.env", bundle / "mcp.env", *(bundle / "units" / unit for unit in UNITS))
+        # A completed transaction may be retried only with exactly the same files.
+        if all(os.path.lexists(target) for target in self.targets):
+            for index, (source, target) in enumerate(zip(sources, self.targets)):
+                info = target.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                        or info.st_gid != (0 if index >= 2 else self.gid)
+                        or stat.S_IMODE(info.st_mode) != (0o644 if index >= 2 else 0o640)
+                        or target.read_bytes() != source.read_bytes()):
+                    raise ValueError("Existing installation differs from bundle")
+            self.run(["systemctl", "daemon-reload"])
+            return
         for unit in UNITS:
             state = self.run(["systemctl", "show", "-p", "LoadState", "--value", unit])
             if state != "not-found":
