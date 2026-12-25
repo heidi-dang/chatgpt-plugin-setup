@@ -6,21 +6,25 @@ base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 exec unshare --mount --propagation private bash -s -- "$base" <<'INNER'
 set -euo pipefail
 base="$1"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d /tmp/cptr-toolchain-test.XXXXXXXX)"
 private_opt_owned=0
 # Never recursively delete fixtures while an unexpected mount remains below them.
 # This matters if an inner failure or SIGKILL skips a nested mount's normal teardown.
-fixture_mounts_present() {
-  findmnt -rn -o TARGET | awk -v root="$tmp" '
+fixture_mounts_clear() {
+  local targets
+  # findmnt --raw escapes unsafe characters; use a fixed safe fixture prefix.
+  targets="$(findmnt -rn -o TARGET)" || return 1
+  [[ -n "$targets" ]] || return 1
+  awk -v root="$tmp" '
     $0 == root || index($0, root "/") == 1 { found=1 }
-    END { exit !found }
-  '
+    END { exit found ? 1 : 0 }
+  ' <<<"$targets"
 }
 cleanup() {
   local rc=$? safe=1
   trap - EXIT
   if (( private_opt_owned )); then umount /opt || safe=0; fi
-  if fixture_mounts_present; then safe=0; fi
+  if ! fixture_mounts_clear; then safe=0; fi
   if (( safe )); then
     rm -rf -- "$tmp" || rc=1
   else
@@ -50,6 +54,23 @@ test_cleanup_failure_injection() {
   rm -rf -- "$case_dir"
 }
 test_cleanup_failure_injection
+# A failed enumeration must never be interpreted as an empty mount table.
+test_enumeration_failure() {
+  local case_dir="$tmp/enumeration-injection"
+  mkdir "$case_dir"
+  printf 'keep\n' > "$case_dir/sentinel"
+  if ( tmp="$case_dir" private_opt_owned=0
+       findmnt() { printf '/\n'; return 2; }
+       cleanup
+     ) 2>"$tmp/enumeration-diagnostic"; then
+    echo 'Unexpected cleanup success after enumeration failure' >&2
+    exit 1
+  fi
+  test "$(cat "$case_dir/sentinel")" = keep
+  grep -q 'refusing recursive cleanup' "$tmp/enumeration-diagnostic"
+  rm -rf -- "$case_dir"
+}
+test_enumeration_failure
 mount -t tmpfs -o mode=0755 tmpfs /opt
 private_opt_owned=1
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root"
