@@ -24,7 +24,7 @@ if [[ -e "$token" || -L "$token" ]]; then
 fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
 s=os.fstat(fd)
 if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o077: raise SystemExit(65)
-if not re.fullmatch(rb"CPTR_API_TOKEN=[A-Za-z0-9_-]{64}\\n",os.read(fd,256)): raise SystemExit(65)' "$token"
+if not re.fullmatch(rb"CPTR_API_TOKEN=[A-Za-z0-9_-]{64}\n",os.read(fd,256)): raise SystemExit(65)' "$token"
   echo 'Existing backend identity verified; proceeding without credential rotation.'
 else
   runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data "$release/computer/.venv/bin/python" -m cptr.oneclick_bootstrap --fresh --output "$token"
