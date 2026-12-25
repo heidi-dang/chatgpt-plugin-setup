@@ -23,3 +23,6 @@ jobs:
       - run: bash install.sh --preflight
 
       - run: bash tests/diagnostics.sh
+
+      - run: bash -n oneclick/stage.sh oneclick/build-release.sh oneclick/verify-client.sh
+      - run: bash tests/staging.sh
