@@ -25,8 +25,9 @@ for unit in cptr-backend cptr-mcp cptr-tunnel; do
   if systemctl is-active --quiet "$unit.service"; then exit 73; fi
 done
 # Never execute a service-account-writable release as part of privileged setup.
-[[ -z "$(find "$release" -xdev ! -type l \( ! -user root -o -perm /022 \) -print -quit)" ]] || {
-  echo 'Release contains a non-root-owned or writable-by-others resource' >&2
+unsafe_release_resource="$(find "$release" -xdev ! -type l \( ! -user root -o -perm /022 \) -printf '%p uid=%U mode=%m\n' -quit)"
+[[ -z "$unsafe_release_resource" ]] || {
+  printf 'Release contains a non-root-owned or writable-by-others resource: %s\n' "$unsafe_release_resource" >&2
   exit 65
 }
 data_identity="$(stat -c '%U:%G:%a' /var/lib/cptr/data)"
