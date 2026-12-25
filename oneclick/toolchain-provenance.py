@@ -1,4 +1,5 @@
 """Root-controlled toolchain provenance, published inside the atomic tree."""
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +11,8 @@ MARK = ".cptr-provenance.json"
 
 def snapshot(root, uid):
     root = pathlib.Path(root)
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError("invalid toolchain root")
     records = {}
     for p in [root, *sorted(root.rglob("*"))]:
         name = str(p.relative_to(root))
@@ -76,12 +79,38 @@ def verify(root, approved, uid):
     if manifest != {"approved": approved, "tree": records}:
         raise ValueError("toolchain provenance mismatch")
 
+def lock(path, uid):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        validate_lock(fd, path, uid)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def validate_lock(fd, path, uid):
+    s, named = os.fstat(fd), os.lstat(path)
+    if (not stat.S_ISREG(s.st_mode) or s.st_uid != uid or s.st_nlink != 1
+            or stat.S_IMODE(s.st_mode) != 0o600
+            or (s.st_dev, s.st_ino) != (named.st_dev, named.st_ino)):
+        raise ValueError("unsafe toolchain lock")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
 if __name__ == "__main__":
     try:
         if os.geteuid() != 0:
             raise ValueError("root required")
         action, path, *approved = sys.argv[1:]
-        if action == "seal":
+        if action == "locked-install":
+            fd = lock(path, 0)
+            import subprocess
+            try:
+                sys.exit(subprocess.call(["/bin/bash", *approved], pass_fds=(fd,), env={**os.environ, "CPTR_TOOLCHAIN_LOCK_FD": str(fd)}))
+            finally:
+                os.close(fd)
+        elif action == "check-lock":
+            validate_lock(int(approved[0]), path, 0)
+        elif action == "seal":
             seal(path, approved, 0)
         elif action == "verify":
             verify(path, approved, 0)

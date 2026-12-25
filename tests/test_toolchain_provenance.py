@@ -28,6 +28,30 @@ class ProvenanceTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 mod.verify(tmp, ["a", "b"], os.getuid())
 
+    def test_concurrent_lock_and_foreign_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "lock"
+            fd = mod.lock(path, os.getuid())
+            try:
+                with self.assertRaises(BlockingIOError):
+                    mod.lock(path, os.getuid())
+            finally:
+                os.close(fd)
+            os.close(mod.lock(path, os.getuid()))
+            path.chmod(0o666)
+            with self.assertRaises(ValueError):
+                mod.lock(path, os.getuid())
+
+    def test_fifo_and_symlink_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            os.mkfifo(root / "fifo", 0o600)
+            with self.assertRaises(ValueError):
+                mod.lock(root / "fifo", os.getuid())
+            (root / "link").symlink_to(root / "fifo")
+            with self.assertRaises(OSError):
+                mod.lock(root / "link", os.getuid())
+
     def test_unsafe_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             (pathlib.Path(tmp) / "escape").symlink_to("/etc")

@@ -54,7 +54,7 @@ def probe(env_path):
         raise ValueError("Invalid or empty MCP catalog")
     print("Authenticated MCP discovery passed")
 
-if __name__ == "__main__":
+def main():
     try:
         probe(sys.argv[1])
     except urllib.error.HTTPError as error:
@@ -65,3 +65,6 @@ if __name__ == "__main__":
         raise SystemExit("MCP readiness failed: invalid protocol response or configuration")
     except Exception:
         raise SystemExit("MCP readiness failed; inspect protected service diagnostics")
+
+if __name__ == "__main__":
+    main()

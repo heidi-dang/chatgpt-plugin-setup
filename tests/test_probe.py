@@ -39,6 +39,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_sanitized_diagnostics(self):
+        import urllib.error
+        cases = [
+            (urllib.error.HTTPError("secret", 503, "secret", {}, None), "HTTP status 503"),
+            (urllib.error.URLError("secret"), "transport unavailable"),
+            (ValueError("secret"), "invalid protocol response"),
+        ]
+        for error, expected in cases:
+            with patch.object(probe, "probe", side_effect=error), patch.object(probe.sys, "argv", ["probe", "fixture"]):
+                with self.assertRaises(SystemExit) as result:
+                    probe.main()
+                self.assertIn(expected, str(result.exception))
+                self.assertNotIn("secret", str(result.exception))
+
     def test_protocol_and_fail_closed(self):
         server = HTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
