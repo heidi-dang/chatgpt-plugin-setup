@@ -29,3 +29,5 @@ jobs:
       - run: bash tests/service-render.sh
 
       - run: python3 tests/test_tunnel.py
+
+      - run: bash tests/preparation.sh
