@@ -45,7 +45,9 @@ class BackendBootstrapIntegration(unittest.TestCase):
     def setUpClass(cls) -> None:
         if os.geteuid() == 0:
             raise RuntimeError("Run this integration test as the unprivileged CPTR service account")
-        cls.python = Path(sys.executable).resolve()
+        if sys.prefix == sys.base_prefix:
+            raise RuntimeError("Run this integration test with the pinned backend virtual environment")
+        cls.python = Path(sys.executable)
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="cptr-bootstrap-integration-")
