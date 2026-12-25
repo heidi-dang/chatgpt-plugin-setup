@@ -18,6 +18,8 @@ jobs:
         run: bash tests/development-checks.sh
       - run: bash install.sh --preflight
       - run: sudo env GITHUB_ACTIONS=true bash tests/host-unit-integration.sh --ephemeral-ci
+      - name: Privileged toolchain publication integration
+        run: sudo env GITHUB_ACTIONS=true bash tests/toolchain-integration.sh --ephemeral-ci
       - name: Qualify official pinned tunnel archive
         if: matrix.os == 'ubuntu-24.04'
         run: bash tests/official-tunnel.sh
