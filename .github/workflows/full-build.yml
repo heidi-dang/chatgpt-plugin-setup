@@ -41,8 +41,8 @@ jobs:
           sudo chmod 0755 /opt/cptr/releases
           # Check the actual interpreter as the service identity before initialization.
           sudo runuser -u cptr -- "$release/computer/.venv/bin/python" -c 'import sys; print(sys.version)'
-          sudo bash install.sh --install-development-local "$release"
-          sudo bash install.sh --install-development-local "$release"
+          sudo env CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$(command -v node)" bash install.sh --install-development-local "$release"
+          sudo env CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$(command -v node)" bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
           sudo systemctl is-active cptr-backend.service cptr-mcp.service
       - name: Stop disposable runtime
