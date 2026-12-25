@@ -164,3 +164,6 @@ Verified implementation d228f394d3bb681c70fd998d5caf6b339aae3aa3, tree 2d79a26fb
 - Cross-build run 51827109366 completed success on Ubuntu 22.04 (job 160227161467) and 24.04 (job 160227161011). Both logs confirm genuine pinned backend SQLite backup/restore round trip and local qualification without boot enablement or tunnel activation.
 - Main verified at b31cb744e6604596ecc48a353b5de3bd1ee18de6 before evidence-only commit. No remediation required by these CI results. Acceptance applies only to the documented isolated C1 primitive; C2 orchestration, multi-resource/host rollback, hostile same-UID races and physical power-loss qualification remain outside this closure. No merge, deployment or live data changes authorized.
 - This documentation-only commit records implementation-SHA evidence; its own CI is separate and not yet verified.
+
+## C2 isolated coordinator candidate
+Baseline 6e9e8461e3709898504dbdf2927162c3cbf9ea46. Add private multi-file coordinator using deferred C1 publications and durable global commit/rollback decision. Add 17 interruption scenarios plus four earlier C2 regressions. No host/account/database adapters or installer integration yet. Version 1 journals rejected fail-closed; migration remains open. Exact-SHA CI pending. No live operations authorized.

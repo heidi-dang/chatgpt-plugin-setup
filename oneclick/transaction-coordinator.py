@@ -1,0 +1,115 @@
+"""C2 isolated multi-file coordinator. No privileged or live-host operations."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import uuid
+
+spec = importlib.util.spec_from_file_location("rollback", Path(__file__).with_name("rollback-journal.py"))
+rb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rb)
+
+
+class Coordinator:
+    """One transaction per private workspace; children must not be operated independently."""
+
+    def __init__(self, root, names, fault=None):
+        self.root = Path(os.path.abspath(root))
+        self.names = tuple(names)
+        self.fault = fault or (lambda _: None)
+        if not 1 <= len(self.names) <= 32 or len(set(self.names)) != len(self.names):
+            raise rb.RollbackError("Invalid resource count or duplicates")
+        if any(not isinstance(n, str) or not rb.NAME_RE.fullmatch(n) for n in self.names):
+            raise rb.RollbackError("Invalid resource name")
+        rb.inspect_directory(self.root, os.geteuid())
+        self.state = self.root / "state"
+        self.dest = self.root / "destination"
+        self.guard = rb.Transaction(self.state, self.dest, "coordinator")
+        self.path = self.state / "coordinator.json"
+        self.children = [rb.Transaction(self.state / ("child-" + str(i)), self.dest, n,
+                         fault=lambda point, i=i: self.fault(str(i) + ":" + point))
+                         for i, n in enumerate(self.names)]
+        self.binding = {"root": rb.identity(self.root.lstat()), "guard": self.guard.binding,
+                        "children": [c.binding for c in self.children]}
+
+    def read(self):
+        if not os.path.lexists(self.path):
+            return None
+        fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            import stat
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or stat.S_IMODE(st.st_mode) != 0o600 or st.st_nlink != 1:
+                raise rb.RollbackError("Untrusted coordinator journal")
+            data = os.read(fd, 65537)
+            if len(data) > 65536:
+                raise rb.RollbackError("Oversized coordinator journal")
+            doc = json.loads(data)
+        finally:
+            os.close(fd)
+        if (not isinstance(doc, dict) or set(doc) != {"version", "names", "binding", "phase"}
+                or doc["version"] != 1 or doc["names"] != list(self.names)
+                or doc["binding"] != self.binding
+                or doc["phase"] not in ("applying", "rollback", "commit", "rolled-back", "committed")):
+            raise rb.RollbackError("Invalid coordinator journal")
+        return doc
+
+    def save(self, phase):
+        old = self.read()
+        allowed = {None: ("applying",), "applying": ("rollback", "commit"),
+                   "rollback": ("rolled-back",), "commit": ("committed",)}
+        if phase not in allowed.get(old["phase"] if old else None, ()):
+            raise rb.RollbackError("Invalid coordinator transition")
+        data = json.dumps({"version": 1, "names": list(self.names),
+                           "binding": self.binding, "phase": phase}).encode()
+        tmp = self.state / (".coordinator-" + uuid.uuid4().hex)
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(tmp, self.path)
+        rb.sync_directory(self.state)
+        self.fault("global:" + phase)
+
+    def begin(self, payloads):
+        if set(payloads) != set(self.names) or any(not isinstance(v, bytes) for v in payloads.values()):
+            raise rb.RollbackError("Invalid payload manifest")
+        with self.guard.locked():
+            if self.read() is not None or any(c.read() is not None or os.path.lexists(c.target) for c in self.children):
+                raise rb.RollbackError("Workspace already used")
+            self.save("applying")
+            for c in self.children:
+                c.begin(payloads[c.name], defer_commit=True)
+            for c in self.children:
+                with c.locked():
+                    c.doc = c.read()
+                    if c.doc["phase"] != "published" or not c._target_matches():
+                        raise rb.RollbackError("Publication verification failed")
+            self.save("commit")
+            return self._recover()
+
+    def _recover(self):
+        doc = self.read()
+        if doc is None:
+            return "none"
+        phase = doc["phase"]
+        if phase == "applying":
+            self.save("rollback")
+            phase = "rollback"
+        if phase == "rollback":
+            for c in reversed(self.children):
+                c.rollback()
+            self.save("rolled-back")
+            return "rolled-back"
+        if phase in ("commit", "committed"):
+            for c in self.children:
+                c.commit()
+            if phase == "commit":
+                self.save("committed")
+            return "committed"
+        return phase
+
+    def recover(self):
+        with self.guard.locked():
+            return self._recover()
