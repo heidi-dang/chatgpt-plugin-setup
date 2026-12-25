@@ -30,3 +30,6 @@ Resolve current HEAD and worktree fingerprint before resuming; this evidence app
 
 ## Resume
 Implement PRE-01/PRE-02 with durable ownership/provenance and interruption/conflict regressions; investigate PRE-03 without weakening readiness. Run bash tests/development-checks.sh and both mandatory exact-SHA workflows. Replit Free Mode testing only. Real VPS access is not established; do not claim operational tests ran.
+
+## Implementation follow-up
+Toolchain provenance and resume changes introduced; exact-SHA testing pending. Concurrency and startup diagnostic regression coverage still outstanding. Do not certify production.

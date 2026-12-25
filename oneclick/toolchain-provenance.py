@@ -1,0 +1,93 @@
+"""Root-controlled toolchain provenance, published inside the atomic tree."""
+import hashlib
+import json
+import os
+import pathlib
+import stat
+import sys
+
+MARK = ".cptr-provenance.json"
+
+def snapshot(root, uid):
+    root = pathlib.Path(root)
+    records = {}
+    for p in [root, *sorted(root.rglob("*"))]:
+        name = str(p.relative_to(root))
+        s = p.lstat()
+        if s.st_uid != uid:
+            raise ValueError("foreign toolchain owner")
+        if name == MARK:
+            if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or stat.S_IMODE(s.st_mode) != 0o600:
+                raise ValueError("unsafe provenance")
+            continue
+        if stat.S_ISLNK(s.st_mode):
+            target = os.readlink(p)
+            if os.path.isabs(target) or not p.resolve().is_relative_to(root.resolve()):
+                raise ValueError("unsafe toolchain link")
+            records[name] = ["link", target]
+        elif s.st_mode & 0o7022:
+            raise ValueError("unsafe toolchain permissions")
+        elif stat.S_ISDIR(s.st_mode):
+            records[name] = ["dir", stat.S_IMODE(s.st_mode)]
+        elif stat.S_ISREG(s.st_mode) and s.st_nlink == 1:
+            with p.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else digest_stream(stream)
+            records[name] = ["file", stat.S_IMODE(s.st_mode), digest]
+        else:
+            raise ValueError("unsupported toolchain resource")
+    if records.get(".", [None])[0] != "dir":
+        raise ValueError("invalid toolchain root")
+    return records
+
+def digest_stream(stream):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1048576), b""):
+        h.update(chunk)
+    return h.hexdigest()
+
+def sync_dir(p):
+    fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+def seal(root, approved, uid):
+    root = pathlib.Path(root)
+    records = snapshot(root, uid)
+    for name, entry in records.items():
+        if entry[0] == "file":
+            with (root / name).open("rb") as stream:
+                os.fsync(stream.fileno())
+    with (root / MARK).open("x") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump({"approved": approved, "tree": records}, stream, sort_keys=True)
+        stream.flush()
+        os.fsync(stream.fileno())
+    for name, entry in reversed(list(records.items())):
+        if entry[0] == "dir":
+            sync_dir(root / name)
+
+def verify(root, approved, uid):
+    root = pathlib.Path(root)
+    records = snapshot(root, uid)
+    with (root / MARK).open() as stream:
+        manifest = json.load(stream)
+    if manifest != {"approved": approved, "tree": records}:
+        raise ValueError("toolchain provenance mismatch")
+
+if __name__ == "__main__":
+    try:
+        if os.geteuid() != 0:
+            raise ValueError("root required")
+        action, path, *approved = sys.argv[1:]
+        if action == "seal":
+            seal(path, approved, 0)
+        elif action == "verify":
+            verify(path, approved, 0)
+        elif action == "sync":
+            sync_dir(path)
+        else:
+            raise ValueError("unknown action")
+    except (OSError, ValueError, RuntimeError):
+        sys.exit("Toolchain provenance validation failed")

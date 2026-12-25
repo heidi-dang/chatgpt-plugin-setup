@@ -6,16 +6,24 @@ set -euo pipefail
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Require trusted root-controlled installer source before privileged orchestration.
 [[ -z "$(find "$base" -xdev ! -type l \( ! -user root -o -perm /022 \) -print -quit)" ]] || exit 65
+verify_toolchain() {
+  python3 -I "$base/toolchain-provenance.py" verify /opt/cptr-toolchain "$2" "$3"
+  [[ "$(/opt/cptr-toolchain/bin/node -p 'process.versions.node')" == "$1" ]] || exit 65
+}
 if python3 -I "$base/host-provision-transaction.py" --has-journal; then
+  verify_toolchain "$@"
   exec bash "$base/provision-host.sh" --resume-host-provisioning
 else
   journal_status=$?
   [[ "$journal_status" == 1 ]] || exit "$journal_status"
 fi
-for p in /opt/cptr /etc/cptr /var/lib/cptr /opt/cptr-toolchain; do
+for p in /opt/cptr /etc/cptr /var/lib/cptr; do
   [[ ! -e "$p" && ! -L "$p" ]] || exit 73
 done
 bash "$base/provision-dependencies.sh" --fresh-development-host
-bash "$base/acquire-toolchain.sh" "$@"
+if [[ ! -e /opt/cptr-toolchain && ! -L /opt/cptr-toolchain ]]; then
+  bash "$base/acquire-toolchain.sh" "$@"
+fi
+verify_toolchain "$@"
 bash "$base/provision-host.sh" --fresh-development-host
 echo 'Base host and toolchain provisioned. Final-path build and runtime activation remain separately gated.'
