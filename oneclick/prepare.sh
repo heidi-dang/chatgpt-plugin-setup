@@ -2,7 +2,11 @@
 set -euo pipefail
 # Prepare a private deployment bundle, without modifying the host.
 [[ $# == 3 || $# == 4 ]] || { echo 'Usage: prepare.sh BUILT_RELEASE BACKEND_TOKEN NEW_BUNDLE [--offline-test]' >&2; exit 64; }
-[[ "$(id -u)" != 0 ]] || exit 77
+if [[ "$(id -u)" == 0 ]]; then
+  [[ "${4:-}" == --root-local-qualification && "$3" =~ ^/opt/cptr/releases/[a-zA-Z0-9_-]+/bundle$ ]] || exit 77
+else
+  [[ "${4:-}" != --root-local-qualification ]] || exit 77
+fi
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 release="$(realpath -e "$1")"
 token="$(realpath -e "$2")"
@@ -26,7 +30,7 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as archive:
     archive.writestr("tunnel-client", "#!/bin/sh\nexit 78\n")
 PY
-elif [[ $# == 3 ]]; then
+elif [[ $# == 3 || "${4:-}" == --root-local-qualification ]]; then
   bash "$base/acquire-tunnel.sh" "$tmp/tunnel.zip"
 else
   exit 64

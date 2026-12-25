@@ -2,7 +2,7 @@
 set -euo pipefail
 # Initial bootstrap: intentionally refuses deployment until release qualification.
 if [[ "${1:-}" == --help ]]; then
-  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units.'
+  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --install-development-local RELEASE prepares inactive local installation; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units.'
   exit 0
 fi
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -31,6 +31,10 @@ fi
 if [[ "${1:-}" == --initialize-host ]]; then
   shift
   exec bash "$base/oneclick/initialize-host.sh" "$@"
+fi
+if [[ "${1:-}" == --install-development-local ]]; then
+  shift
+  exec bash "$base/install-development-local.sh" "$@"
 fi
 echo 'Installation blocked: no signed, qualified zero-domain release tuple yet.' >&2
 exit 78

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Development-only orchestration for an already built, root-sealed final-path release.
+[[ $# == 1 && "$(id -u)" == 0 ]] || exit 77
+base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+release="$(realpath -e -- "$1")"
+[[ "$release" =~ ^/opt/cptr/releases/[a-zA-Z0-9_-]+$ ]] || exit 65
+for dir in /opt /opt/cptr /opt/cptr/releases "$release" /var/lib/cptr-oneclick; do
+  [[ -d "$dir" && ! -L "$dir" && "$(stat -c %u "$dir")" == 0 ]] || exit 65
+  [[ -z "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]] || exit 65
+done
+[[ "$(stat -c %a /var/lib/cptr-oneclick)" == 700 ]] || exit 65
+[[ ! -L /var/lib/cptr-oneclick/orchestrate.lock ]] || exit 65
+umask 077
+exec 8>>/var/lib/cptr-oneclick/orchestrate.lock
+flock -n 8 || exit 75
+[[ ! -e "$release/bundle" && ! -L "$release/bundle" ]] || exit 73
+bash "$base/initialize-host.sh" "$release"
+tmp="$(mktemp -d /var/lib/cptr-oneclick/token.XXXXXXXX)"
+trap 'rm -rf -- "$tmp"' EXIT
+# Read as the service account, never follow a service-owned path as root.
+runuser -u cptr -- python3 -I -c 'import os,stat,sys,re
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+s=os.fstat(fd)
+if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o077: raise SystemExit(65)
+data=os.read(fd,256)
+if not re.fullmatch(rb"CPTR_API_TOKEN=[A-Za-z0-9_-]{64}\n",data): raise SystemExit(65)
+sys.stdout.buffer.write(data)' /var/lib/cptr/data/oneclick-bootstrap.env > "$tmp/token"
+bash "$base/prepare.sh" "$release" "$tmp/token" "$release/bundle" --root-local-qualification
+bash "$base/install-local-units.sh" "$release/bundle"
+echo 'Local installation prepared; activation and production qualification remain gated.'
