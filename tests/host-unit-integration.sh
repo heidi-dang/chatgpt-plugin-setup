@@ -53,6 +53,11 @@ ExecStart=/bin/true
 WantedBy=multi-user.target
 UNIT
 done
+chmod 0600 "$bundle/units/"*.service
+chmod 0666 "$bundle/units/cptr-backend.service"
+if bash "$base/install.sh" --install-local-units "$bundle"; then exit 1; fi
+[[ ! -e /etc/cptr/mcp.env ]]
+chmod 0600 "$bundle/units/cptr-backend.service"
 systemd-analyze verify "$bundle/units/"*.service
 bash "$base/install.sh" --install-local-units "$bundle"
 [[ "$(stat -c '%U:%G:%a' /etc/cptr/mcp.env)" == root:cptr:640 ]]
