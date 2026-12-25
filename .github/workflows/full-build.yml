@@ -54,6 +54,12 @@ jobs:
           trap 'sudo rm -rf -- "$integration_dir"' EXIT
           sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/tests/backend-bootstrap-integration.py" "$integration_dir/backend-bootstrap-integration.py"
           sudo runuser -u cptr -- env PYTHONDONTWRITEBYTECODE=1 "$release/computer/.venv/bin/python" "$integration_dir/backend-bootstrap-integration.py"
+          # Genuine migration-generated database, isolated from service data.
+          for file in sqlite-backup.py sqlite-restore.py; do
+            sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/oneclick/$file" "$integration_dir/$file"
+          done
+          sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/tests/backend-restore-integration.py" "$integration_dir/backend-restore-integration.py"
+          sudo runuser -u cptr -- env GITHUB_ACTIONS=true PYTHONDONTWRITEBYTECODE=1 CPTR_DATA_DIR="$integration_dir/source" "$release/computer/.venv/bin/python" "$integration_dir/backend-restore-integration.py"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
