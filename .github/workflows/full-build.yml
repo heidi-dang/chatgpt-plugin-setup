@@ -29,6 +29,12 @@ jobs:
           # Hosted disposable runner only; never apply to an existing VPS.
           test "$GITHUB_ACTIONS" = true
           sudo chmod go-w /opt
+          node_binary="$(realpath -e -- "$(command -v node)")"
+          test "$("$node_binary" -p 'process.versions.node.split(".")[0]')" = 22
+          sudo test ! -e /opt/cptr-toolchain && sudo test ! -L /opt/cptr-toolchain
+          sudo install -d -o root -g root -m 0755 /opt/cptr-toolchain/bin
+          sudo install -o root -g root -m 0755 "$node_binary" /opt/cptr-toolchain/bin/node
+          sudo python3 -I oneclick/node_runtime.py
           sudo bash install.sh --provision-fresh-host
           sudo chown "$(id -u):$(id -g)" /opt/cptr/releases
           release=/opt/cptr/releases/ci-runtime
@@ -41,8 +47,8 @@ jobs:
           sudo chmod 0755 /opt/cptr/releases
           # Check the actual interpreter as the service identity before initialization.
           sudo runuser -u cptr -- "$release/computer/.venv/bin/python" -c 'import sys; print(sys.version)'
-          sudo env CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$(command -v node)" bash install.sh --install-development-local "$release"
-          sudo env CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$(command -v node)" bash install.sh --install-development-local "$release"
+          sudo bash install.sh --install-development-local "$release"
+          sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
           sudo systemctl is-active cptr-backend.service cptr-mcp.service
       - name: Stop disposable runtime

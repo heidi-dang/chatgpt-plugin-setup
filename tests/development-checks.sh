@@ -15,7 +15,7 @@ for test in diagnostics staging service-render preparation installer-dispatch; d
   printf 'RUN tests/%s.sh\n' "$test"
   bash "tests/$test.sh"
 done
-for test in tunnel probe local_unit_transaction toolchain resume_bundle; do
+for test in tunnel probe local_unit_transaction toolchain resume_bundle host_provision_transaction node_runtime; do
   printf 'RUN tests/test_%s.py\n' "$test"
   python3 "tests/test_$test.py"
 done

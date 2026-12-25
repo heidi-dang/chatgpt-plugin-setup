@@ -9,6 +9,15 @@ umask 077
 opt_mode="$(stat -c %a /opt)"
 opt_owner="$(stat -c %u:%g /opt)"
 provisioned=0
+journal_identity=
+transaction_lock_identity=
+resource_fingerprint() {
+  stat -c '%d:%i:%u:%g:%a' \
+    /etc/cptr /opt/cptr /opt/cptr/releases /var/lib/cptr \
+    /var/lib/cptr/data /var/lib/cptr/mcp /var/lib/cptr-oneclick \
+    /var/lib/cptr-oneclick/lock
+  printf 'uid=%s gid=%s\n' "$(id -u cptr)" "$(id -g cptr)"
+}
 cleanup() {
   local rc=$?
   trap - EXIT
@@ -23,6 +32,16 @@ cleanup() {
   if getent group cptr >/dev/null; then groupdel cptr; fi
   rm -f /var/lib/cptr-oneclick/lock
   rmdir /var/lib/cptr-oneclick
+    if [[ -n "$journal_identity" && -f /var/lib/.cptr-oneclick-provision.json \
+        && ! -L /var/lib/.cptr-oneclick-provision.json \
+        && "$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.json)" == "$journal_identity" ]]; then
+      rm -f /var/lib/.cptr-oneclick-provision.json
+    fi
+    if [[ -n "$transaction_lock_identity" && -f /var/lib/.cptr-oneclick-provision.lock \
+        && ! -L /var/lib/.cptr-oneclick-provision.lock \
+        && "$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.lock)" == "$transaction_lock_identity" ]]; then
+      rm -f /var/lib/.cptr-oneclick-provision.lock
+    fi
   fi
   chown "$opt_owner" /opt
   chmod "$opt_mode" /opt
@@ -33,9 +52,13 @@ chown root:root /opt
 chmod go-w /opt
 bash "$base/install.sh" --provision-fresh-host
 provisioned=1
+journal_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.json)"
+transaction_lock_identity="$(stat -c '%d:%i' /var/lib/.cptr-oneclick-provision.lock)"
 [[ "$(stat -c '%U:%G:%a' /var/lib/cptr/data)" == cptr:cptr:700 ]]
 [[ "$(stat -c '%U:%G:%a' /etc/cptr)" == root:cptr:750 ]]
-if bash "$base/install.sh" --provision-fresh-host; then exit 1; fi
+before_resume="$(resource_fingerprint)"
+bash "$base/install.sh" --resume-host-provisioning
+[[ "$(resource_fingerprint)" == "$before_resume" ]]
 bundle=/opt/cptr/releases/qualification-fixture/bundle
 install -d -m 0700 "$bundle/units"
 printf 'TOKEN=fixture-only\n' > "$bundle/mcp.env"

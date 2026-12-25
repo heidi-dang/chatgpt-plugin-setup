@@ -9,7 +9,9 @@ printf '#!/bin/sh\nexit 78\n' > "$tmp/release/computer/.venv/bin/cptr"
 chmod 700 "$tmp/release/computer/.venv/bin/cptr"
 umask 077
 printf 'CPTR_API_TOKEN=%064d\n' 1 > "$tmp/token"
-GITHUB_ACTIONS=true CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$(command -v node)" bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle" --offline-test
+printf '#!/bin/sh\nprintf "22\\n"\n' > "$tmp/node22"
+chmod 0700 "$tmp/node22"
+GITHUB_ACTIONS=true CPTR_ONECLICK_CI=true CPTR_NODE_RUNTIME="$tmp/node22" bash "$base/install.sh" --prepare "$tmp/release" "$tmp/token" "$tmp/bundle" --offline-test
 test -x "$tmp/bundle/tunnel-client"
 [[ "$(stat -c %a "$tmp/bundle/backend.env")" == 600 ]]
 grep -qx "CPTR_DATA_DIR=/var/lib/cptr/data" "$tmp/bundle/backend.env"

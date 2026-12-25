@@ -6,6 +6,7 @@ set -euo pipefail
 release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/opt/cptr/releases/[a-zA-Z0-9_-]+$ ]] || exit 65
 [[ -f "$release/build-complete" && -x "$release/computer/.venv/bin/python" ]] || exit 66
+python3 -I "$base/host-provision-transaction.py" --verify
 [[ -d /var/lib/cptr-oneclick && ! -L /var/lib/cptr-oneclick && "$(stat -c '%u:%a' /var/lib/cptr-oneclick)" == 0:700 ]] || exit 65
 [[ ! -L /var/lib/cptr-oneclick/lock ]] || exit 65
 exec 9>>/var/lib/cptr-oneclick/lock

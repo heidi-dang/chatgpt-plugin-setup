@@ -9,6 +9,7 @@ for dir in /opt /opt/cptr /opt/cptr/releases "$release" /var/lib/cptr-oneclick; 
   [[ -d "$dir" && ! -L "$dir" && "$(stat -c %u "$dir")" == 0 ]] || exit 65
   [[ -z "$(find "$dir" -maxdepth 0 -perm /022 -print)" ]] || exit 65
 done
+python3 -I "$base/host-provision-transaction.py" --verify
 [[ "$(stat -c %a /var/lib/cptr-oneclick)" == 700 ]] || exit 65
 [[ ! -L /var/lib/cptr-oneclick/orchestrate.lock ]] || exit 65
 umask 077

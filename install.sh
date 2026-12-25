@@ -2,7 +2,7 @@
 set -euo pipefail
 # Initial bootstrap: intentionally refuses deployment until release qualification.
 if [[ "${1:-}" == --help ]]; then
-  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --install-development-local RELEASE prepares inactive local installation; --qualify-local tests installed local services; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units.'
+  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --resume-host-provisioning resumes the recorded host transaction; --install-development-local RELEASE prepares inactive local installation; --qualify-local tests installed local services; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units.'
   exit 0
 fi
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +23,9 @@ if [[ "${1:-}" == --configure-tunnel ]]; then
 fi
 if [[ "${1:-}" == --provision-fresh-host && $# == 1 ]]; then
   exec bash "$base/oneclick/provision-host.sh" --fresh-development-host
+fi
+if [[ "${1:-}" == --resume-host-provisioning && $# == 1 ]]; then
+  exec bash "$base/oneclick/provision-host.sh" --resume-host-provisioning
 fi
 if [[ "${1:-}" == --install-local-units ]]; then
   shift
