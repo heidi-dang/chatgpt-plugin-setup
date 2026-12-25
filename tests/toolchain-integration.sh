@@ -8,19 +8,48 @@ set -euo pipefail
 base="$1"
 tmp="$(mktemp -d)"
 private_opt_owned=0
+# Never recursively delete fixtures while an unexpected mount remains below them.
+# This matters if an inner failure or SIGKILL skips a nested mount's normal teardown.
+fixture_mounts_present() {
+  findmnt -rn -o TARGET | awk -v root="$tmp" '
+    $0 == root || index($0, root "/") == 1 { found=1 }
+    END { exit !found }
+  '
+}
 cleanup() {
   local rc=$? safe=1
   trap - EXIT
   if (( private_opt_owned )); then umount /opt || safe=0; fi
+  if fixture_mounts_present; then safe=0; fi
   if (( safe )); then
     rm -rf -- "$tmp" || rc=1
   else
-    echo 'Private /opt still mounted; refusing fixture cleanup' >&2
+    echo 'Fixture mount remains or private /opt unmount failed; refusing recursive cleanup' >&2
     rc=1
   fi
   exit "$rc"
 }
 trap cleanup EXIT
+# Isolated subprocess verifies cleanup does not delete a nested mount or its data.
+# The fixture is entirely beneath tmp; outer namespace remains unchanged.
+test_cleanup_failure_injection() {
+  local case_dir="$tmp/cleanup-injection" rc=0
+  mkdir -p "$case_dir/source" "$case_dir/mounted"
+  printf 'keep\n' > "$case_dir/source/sentinel"
+  mount --bind "$case_dir/source" "$case_dir/mounted"
+  if ( tmp="$case_dir" private_opt_owned=0; cleanup ) 2>"$tmp/cleanup-diagnostic"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  test "$rc" -ne 0
+  test "$(cat "$case_dir/mounted/sentinel")" = keep
+  grep -q 'refusing recursive cleanup' "$tmp/cleanup-diagnostic"
+  umount "$case_dir/mounted"
+  test "$(cat "$case_dir/source/sentinel")" = keep
+  rm -rf -- "$case_dir"
+}
+test_cleanup_failure_injection
 mount -t tmpfs -o mode=0755 tmpfs /opt
 private_opt_owned=1
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root"
