@@ -11,8 +11,23 @@ base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 -I "$base/toolchain-provenance.py" check-lock /opt/.cptr-toolchain.lock "$CPTR_TOOLCHAIN_LOCK_FD"
 [[ ! -e "$dest" && ! -L "$dest" ]] || exit 73
 tmp="$(mktemp -d /opt/.cptr-toolchain.XXXXXXXX)"
-trap 'rm -rf -- "$tmp"' EXIT
-base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+stage_identity="$(stat -c '%d:%i' -- "$tmp")"
+# Report success only after durable, identity-checked staging cleanup.
+# Preserve the original failure status if cleanup also fails.
+finish() {
+  local rc="$1" cleanup_rc=0
+  trap - EXIT
+  python3 -I "$base/cleanup-toolchain-staging.py" "$tmp" "$stage_identity" || cleanup_rc=$?
+  if (( cleanup_rc != 0 )); then
+    echo 'Toolchain staging cleanup or parent fsync failed' >&2
+    if (( rc == 0 )); then rc="$cleanup_rc"; fi
+  fi
+  if (( rc == 0 )); then
+    echo 'Verified toolchain installed at /opt/cptr-toolchain; add its bin directory to PATH.'
+  fi
+  exit "$rc"
+}
+trap 'finish $?' EXIT
 bash "$base/verify-client.sh" "$node_archive" "$node_sha" "$tmp/node.tar.xz"
 bash "$base/verify-client.sh" "$uv_archive" "$uv_sha" "$tmp/uv.tar.gz"
 python3 -I "$base/extract-toolchain.py" "$tmp/node.tar.xz" "$tmp/uv.tar.gz" "$tmp/tree"
@@ -21,4 +36,3 @@ python3 -I "$base/extract-toolchain.py" "$tmp/node.tar.xz" "$tmp/uv.tar.gz" "$tm
 chmod -R a+rX,go-w "$tmp/tree"
 python3 -I "$base/toolchain-provenance.py" seal "$tmp/tree" "$node_sha" "$uv_sha"
 python3 -I "$base/toolchain-provenance.py" publish "$tmp/tree" "$dest"
-echo 'Verified toolchain installed at /opt/cptr-toolchain; add its bin directory to PATH.'

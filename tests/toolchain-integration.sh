@@ -134,6 +134,56 @@ touch "$tmp/release"
 wait "$holder"
 test "$rc" -ne 0
 test ! -e /opt/cptr-toolchain
+# Actual installer trap: inject parent fsync failure after successful publication.
+# Verified tree may exist, but no success line may precede the failed cleanup.
+mkdir -p "$tmp/hooks"
+cat >"$tmp/hooks/cleanup-fsync.py" <<'PY'
+import os, runpy, sys
+original = os.fsync
+def fail_parent(fd):
+    if os.readlink("/proc/self/fd/" + str(fd)) == "/opt":
+        raise OSError("injected staging cleanup parent fsync failure")
+    return original(fd)
+os.fsync = fail_parent
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+cat >"$tmp/hooks/python3" <<'HOOK'
+#!/bin/bash
+set -eu
+if [[ "${1:-}" == -I && "${2:-}" == */cleanup-toolchain-staging.py ]]; then
+  if [[ "${CPTR_TEST_CLEANUP_FSYNC:-}" == 1 ]]; then
+    exec /usr/bin/python3 -I "$(dirname "$0")/cleanup-fsync.py" "${@:2}"
+  fi
+  /usr/bin/python3 "$@"
+  echo CPTR_CLEANUP_FINISHED
+elif [[ "${CPTR_TEST_SEAL_FAIL:-}" == 1 && "${3:-}" == seal ]]; then
+  exit 65
+else
+  exec /usr/bin/python3 "$@"
+fi
+HOOK
+chmod 755 "$tmp/hooks/python3"
+rc=0
+PATH="$tmp/hooks:$PATH" CPTR_TEST_CLEANUP_FSYNC=1 install_fixture "$n" >"$tmp/cleanup-sync-output" 2>"$tmp/cleanup-sync-error" || rc=$?
+test "$rc" -ne 0
+! grep -q 'Verified toolchain installed' "$tmp/cleanup-sync-output"
+grep -q 'Toolchain staging cleanup or parent fsync failed' "$tmp/cleanup-sync-error"
+verify "$n"
+# The published tree is synthetic and private to this CI mount namespace.
+rm -rf -- /opt/cptr-toolchain
+rc=0
+PATH="$tmp/hooks:$PATH" CPTR_TEST_CLEANUP_FSYNC=1 CPTR_TEST_SEAL_FAIL=1 install_fixture "$n" >"$tmp/cleanup-prior-output" 2>"$tmp/cleanup-prior-error" || rc=$?
+test "$rc" -eq 65
+test ! -e /opt/cptr-toolchain
+! grep -q 'Verified toolchain installed' "$tmp/cleanup-prior-output"
+# A normal install must log completion of cleanup before its success notice.
+PATH="$tmp/hooks:$PATH" install_fixture "$n" >"$tmp/cleanup-order-output"
+test "$(tail -n 2 "$tmp/cleanup-order-output" | head -n 1)" = CPTR_CLEANUP_FINISHED
+test "$(tail -n 1 "$tmp/cleanup-order-output")" = 'Verified toolchain installed at /opt/cptr-toolchain; add its bin directory to PATH.'
+verify "$n"
+rm -rf -- /opt/cptr-toolchain
+echo 'Staging cleanup fsync failure, original status and delayed success tested'
 # Inject SIGKILL before/after atomic publication using a test-only PATH wrapper.
 mkdir "$tmp/hooks"
 cat >"$tmp/hooks/python3" <<'HOOK'

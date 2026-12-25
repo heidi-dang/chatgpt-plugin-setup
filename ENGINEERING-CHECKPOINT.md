@@ -101,3 +101,9 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 
 ## Reserved qualification status and provenance regression
 - Baseline ac1a847e944e32167f9d3109e8343c6b437f908c bootstrap 51816572880 passed both OS, five harness tests each. Reserve exit 78 for successful offline checks; add tracked dirty and collision tests, lock owner/link/replacement tests, reuse manifest-validated snapshot. Source-parent cleanup and genuine UV remain open. New CI pending.
+
+## DUR-04/DUR-05 staging removal remediation — implementation candidate
+- Source baseline: feat/oneclick-v1 @ 727c77bb1d425bb47747a714fdfd7c23b1ffeba8; main initially b31cb744e6604596ecc48a353b5de3bd1ee18de6.
+- Replace unconditional EXIT rm -rf with identity/owner/perms/mount-checked symlink-safe removal followed by fsync of the open /opt directory fd. Fail closed when mount enumeration or cleanup fails; retain primary failure status, propagate cleanup errors after otherwise successful install and print success only after cleanup.
+- Add seven offline cleanup regressions and privileged fixture injections for cleanup fsync failure, primary status preservation and success-message ordering. Keep strict uv 0.12.10 and SHA-256 pinning unchanged.
+- **Validation pending at checkpoint authoring:** branch update, exact-SHA CI and full remote privileged integration. Local isolated cleanup unit tests passed (7); this is not a real /opt installation test. No Replit/real VPS/deployment/merge authorised. UV upstream qualification and live gates remain open.
