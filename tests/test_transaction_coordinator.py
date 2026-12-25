@@ -136,7 +136,12 @@ class AdditionalTests(unittest.TestCase):
     tx = BoundaryTests.tx
     interrupt = BoundaryTests.interrupt
     def test_fsync_failure_before_commit(self):
-        with patch.object(mod.rb, "sync_directory", side_effect=OSError("injected fsync")):
+        original = mod.rb.sync_directory
+        def fail_after_intent(path):
+            if (self.root / "state/coordinator.json").exists():
+                raise OSError("injected fsync")
+            original(path)
+        with patch.object(mod.rb, "sync_directory", side_effect=fail_after_intent):
             with self.assertRaises(OSError):
                 self.tx().begin({"a": b"A", "b": b"B"})
         self.assertEqual(self.tx().recover(), "rolled-back")
@@ -189,6 +194,31 @@ class AdditionalTests(unittest.TestCase):
         self.tx().begin({"a": b"A", "b": b"B"})
         with self.assertRaises(mod.rb.RollbackError):
             self.tx().begin({"a": b"X", "b": b"Y"})
+
+class OwnershipTests(unittest.TestCase):
+    setUp = BoundaryTests.setUp
+    tx = BoundaryTests.tx
+    interrupt = BoundaryTests.interrupt
+
+    def test_foreign_child_id_preserved(self):
+        self.interrupt()
+        p = self.root / "state/child-0/rollback.json"
+        doc = json.loads(p.read_text())
+        doc["transaction"] = "f" * 32
+        p.write_text(json.dumps(doc))
+        with self.assertRaisesRegex(mod.rb.RollbackError, "Foreign child"):
+            self.tx().recover()
+        self.assertEqual((self.root / "destination/a").read_bytes(), b"A")
+        self.assertEqual((self.root / "destination/b").read_bytes(), b"B")
+
+    def test_other_thread_cannot_operate_child(self):
+        from concurrent.futures import ThreadPoolExecutor
+        tx = self.tx()
+        with tx.locked(), ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(tx.children[0].begin, b"A")
+            with self.assertRaisesRegex(mod.rb.RollbackError, "Parent"):
+                future.result(timeout=5)
+        self.assertFalse((self.root / "destination/a").exists())
 
 if __name__ == "__main__":
     unittest.main()

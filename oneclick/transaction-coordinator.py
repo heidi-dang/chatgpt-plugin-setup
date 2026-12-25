@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import uuid
+import threading
 
 spec = importlib.util.spec_from_file_location("rollback", Path(__file__).with_name("rollback-journal.py"))
 rb = importlib.util.module_from_spec(spec)
@@ -28,11 +29,12 @@ class Coordinator:
         self.dest = self.root / "destination"
         self.guard = rb.Transaction(self.state, self.dest, "coordinator")
         self.path = self.state / "coordinator.json"
-        self.active = False
+        self.active = None
         self.children = [rb.Transaction(self.state / ("child-" + str(i)), self.dest, n,
                          fault=lambda point, i=i: self.fault(str(i) + ":" + point),
-                         parent_guard=lambda: self.active)
+                         parent_guard=lambda: self.active == threading.get_ident())
                          for i, n in enumerate(self.names)]
+        self.ids = None
         self.binding = {"root": rb.identity(self.root.lstat()), "guard": self.guard.binding,
                         "children": [c.binding for c in self.children]}
 
@@ -51,8 +53,10 @@ class Coordinator:
             doc = json.loads(data)
         finally:
             os.close(fd)
-        if (not isinstance(doc, dict) or set(doc) != {"version", "names", "binding", "phase"}
-                or doc["version"] != 1 or doc["names"] != list(self.names)
+        if (not isinstance(doc, dict) or set(doc) != {"version", "names", "binding", "phase", "ids"}
+                or doc["version"] != 2 or not isinstance(doc["ids"], list)
+                or len(doc["ids"]) != len(self.names) or any(not isinstance(i, str) or not rb.TX_RE.fullmatch(i) for i in doc["ids"])
+                or len(set(doc["ids"])) != len(self.names) or doc["names"] != list(self.names)
                 or doc["binding"] != self.binding
                 or doc["phase"] not in ("applying", "rollback", "commit", "rolled-back", "committed")):
             raise rb.RollbackError("Invalid coordinator journal")
@@ -64,7 +68,7 @@ class Coordinator:
                    "rollback": ("rolled-back",), "commit": ("committed",)}
         if phase not in allowed.get(old["phase"] if old else None, ()):
             raise rb.RollbackError("Invalid coordinator transition")
-        data = json.dumps({"version": 1, "names": list(self.names),
+        data = json.dumps({"version": 2, "ids": self.ids, "names": list(self.names),
                            "binding": self.binding, "phase": phase}).encode()
         tmp = self.state / (".coordinator-" + uuid.uuid4().hex)
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
@@ -78,7 +82,7 @@ class Coordinator:
     @contextlib.contextmanager
     def locked(self):
         with self.guard.locked():
-            self.active = True
+            self.active = threading.get_ident()
             try:
                 yield
             finally:
@@ -90,9 +94,12 @@ class Coordinator:
         with self.locked():
             if self.read() is not None or any(c.read() is not None or os.path.lexists(c.target) for c in self.children):
                 raise rb.RollbackError("Workspace already used")
+            self.ids = [uuid.uuid4().hex for _ in self.children]
+            rb.sync_directory(self.state)
+            rb.sync_directory(self.root)
             self.save("applying")
-            for c in self.children:
-                c.begin(payloads[c.name], defer_commit=True)
+            for c, txid in zip(self.children, self.ids):
+                c.begin(payloads[c.name], defer_commit=True, transaction_id=txid)
             for c in self.children:
                 with c.locked():
                     c.doc = c.read()
@@ -105,6 +112,13 @@ class Coordinator:
         doc = self.read()
         if doc is None:
             return "none"
+        self.ids = doc["ids"]
+        for c, txid in zip(self.children, self.ids):
+            child = c.read()
+            if child is not None and child["transaction"] != txid:
+                raise rb.RollbackError("Foreign child transaction")
+            if child is None and doc["phase"] in ("commit", "committed"):
+                raise rb.RollbackError("Missing committed child transaction")
         phase = doc["phase"]
         if phase == "applying":
             self.save("rollback")

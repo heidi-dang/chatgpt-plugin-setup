@@ -205,7 +205,9 @@ class Transaction:
     def _target_matches(self):
         return self._matches_file(self.target)
 
-    def begin(self, payload, *, defer_commit=False):
+    def begin(self, payload, *, defer_commit=False, transaction_id=None):
+        if transaction_id is not None and (not isinstance(transaction_id, str) or not TX_RE.fullmatch(transaction_id)):
+            raise RollbackError("Invalid transaction ID")
         if not isinstance(payload, bytes):
             raise RollbackError("Payload must be bytes")
         with self.locked():
@@ -213,7 +215,7 @@ class Transaction:
                 raise RollbackError("Existing rollback journal: recover explicitly")
             if os.path.lexists(self.target):
                 raise RollbackError("Refusing to replace existing destination")
-            self.doc = {"version": 2, "binding": self.binding, "transaction": uuid.uuid4().hex,
+            self.doc = {"version": 2, "binding": self.binding, "transaction": transaction_id or uuid.uuid4().hex,
                         "phase": "planned", "target": self.name, "identity": None, "digest": None}
             self.save()
             self.transition("publishing")
@@ -268,7 +270,11 @@ class Transaction:
             return self._commit_locked()
 
     def _rollback_locked(self):
-        if self.doc is None or self.doc["phase"] == "rolled-back":
+        if self.doc is None:
+            return False
+        if self.doc["phase"] == "rolled-back":
+            sync_directory(self.target_dir)
+            sync_directory(self.state)
             return False
         if self.doc["phase"] in {"committing", "committed"}:
             raise RollbackError("Committed publication cannot be rolled back")
@@ -306,23 +312,12 @@ class Transaction:
             if self.doc is None:
                 return "none"
             if self.doc["phase"] == "rolled-back":
+                self._rollback_locked()
                 return "rolled-back"
             if self.doc["phase"] not in {"committing", "committed"}:
                 self._rollback_locked()
                 return "rolled-back"
-            # Committing is durable only after target publication and directory fsync.
-            # Never roll back, replace or recreate a missing/modified target here.
-            if not self._target_matches():
-                raise RollbackError("Committed target identity or contents changed")
-            staged = self._staged()
-            if os.path.lexists(staged) and not self._matches_file(staged):
-                raise RollbackError("Committed staging identity or contents changed")
-            if self.doc["phase"] == "committing":
-                self.transition("committed")
-            if os.path.lexists(staged):
-                staged.unlink()
-                sync_directory(self.state)
-            return "committed"
+            return self._commit_locked()
 
 
 def main():
