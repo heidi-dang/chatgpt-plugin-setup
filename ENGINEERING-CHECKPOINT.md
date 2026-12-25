@@ -92,3 +92,6 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 - fab90cb7ca6922f75450e8e023a9ed47b63ba018: bootstrap 51813484430 jobs 160183667018 and 160183667296 passed, 51 Python tests per OS including eight provenance tests. Full build 51813484494 running at observation; unfinished log returned 404.
 - Privileged synthetic fixture now injects actual os.fsync failure on /opt during recovery, requires two failed bootstrap attempts without host dispatch, verifies retained provenance, then exercises existing successful retry. Host provisioning boundary remains mocked. New exact-SHA CI pending.
 - Source-parent power-loss recovery and genuine UV output remain open; no Replit or real-host execution.
+
+## Replit qualification harness
+- 41337fe21f14d60395819de00c44d8a4136a5499: bootstrap 51814297061 and full build 51814297069 passed both OS; logs verified persistent fsync rejection twice and successful retry, 1494 backend tests, 313 plugin tests, authenticated MCP and local qualification per OS. Added non-mutating Replit offline harness with explicit incomplete exit 78. No Replit execution; privileged and live gates remain open.
