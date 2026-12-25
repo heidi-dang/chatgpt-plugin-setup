@@ -54,3 +54,9 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 
 ## Actual account interruption gate
 48ce5b26 bootstrap jobs 160157895449 and 160157895692 passed actual committed-host resume. Full build 51805388455 running at observation. Added real groupadd/useradd SIGKILL recovery and foreign account attribute rejection on disposable CI, with journal phase and UID/GID assertions. Exact-SHA execution pending; no production qualification.
+
+## DUR-01–03 / TST-01 follow-up (pending validation)
+- Baseline: da770efa5d2408ec64830d392d17cf12a4a7eca3, branch feat/oneclick-v1. Existing provenance sealing fsyncs regular files, manifest and staged directories; publication now uses Linux renameat2(RENAME_NOREPLACE) and fsyncs /opt.
+- Exact UV version required (uv 0.12.10); negative suffix fixture added to privileged CI.
+- Mount namespace exit cleanup checks unmount success before deleting fixtures; publication interruption test moved from mv to Python publication.
+- **Unverified:** Replit Free Mode, offline suites, Ubuntu 22.04/24.04 privileged workflow and full-build exact-SHA jobs must all pass. Do not certify production or merge.

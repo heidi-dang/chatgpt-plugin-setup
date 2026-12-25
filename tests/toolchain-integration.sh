@@ -7,7 +7,19 @@ exec unshare --mount --propagation private bash -s -- "$base" <<'INNER'
 set -euo pipefail
 base="$1"
 tmp="$(mktemp -d)"
-trap 'umount /opt; rm -rf -- "$tmp"' EXIT
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if mountpoint -q /opt; then umount /opt || rc=1; fi
+  if ! mountpoint -q /opt; then
+    rm -rf -- "$tmp" || rc=1
+  else
+    echo 'Private /opt still mounted; refusing fixture cleanup' >&2
+    rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 mount -t tmpfs -o mode=0755 tmpfs /opt
 mkdir -p "$tmp/node/root/bin" "$tmp/uv/root"
 cat >"$tmp/node/root/bin/node" <<'NODE'
@@ -35,6 +47,15 @@ reject() {
 }
 reject install_fixture "$bad"
 test ! -e /opt/cptr-toolchain
+printf '#!/bin/sh\necho uv 0.12.10-unapproved\n' >"$tmp/uv/root/uv"
+tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
+u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
+reject install_fixture "$n"
+test ! -e /opt/cptr-toolchain
+printf '#!/bin/sh\necho uv 0.12.10\n' >"$tmp/uv/root/uv"
+tar -C "$tmp/uv" -czf "$tmp/uv.tar.gz" root
+u="$(sha256sum "$tmp/uv.tar.gz" | cut -d' ' -f1)"
+test ! -e /opt/cptr-toolchain
 mkdir /opt/cptr-toolchain
 reject install_fixture "$n"
 reject verify "$n"
@@ -61,27 +82,30 @@ touch "$tmp/release"
 wait "$holder"
 test "$rc" -ne 0
 test ! -e /opt/cptr-toolchain
-# Inject SIGKILL at the real rename boundary using a test-only PATH wrapper.
+# Inject SIGKILL before/after atomic publication using a test-only PATH wrapper.
 mkdir "$tmp/hooks"
-cat >"$tmp/hooks/mv" <<'HOOK'
+cat >"$tmp/hooks/python3" <<'HOOK'
 #!/bin/bash
 set -eu
-if [[ "${CPTR_TEST_CRASH:-}" == before ]]; then
-  kill -KILL "$PPID"
-  exit 137
-fi
-/bin/mv "$@"
-if [[ "${CPTR_TEST_CRASH:-}" == after ]]; then
-  kill -KILL "$PPID"
-  exit 137
+if [[ -n "${CPTR_TEST_CRASH:-}" && "${1:-}" == -I && "${2:-}" == */toolchain-provenance.py && "${3:-}" == publish ]]; then
+  if [[ "$CPTR_TEST_CRASH" == before ]]; then
+    kill -KILL "$PPID"
+    exit 137
+  fi
+  /usr/bin/python3 "$@"
+  if [[ "$CPTR_TEST_CRASH" == after ]]; then
+    kill -KILL "$PPID"
+    exit 137
+  fi
+else
+  /usr/bin/python3 "$@"
 fi
 HOOK
-chmod 755 "$tmp/hooks/mv"
+chmod 755 "$tmp/hooks/python3"
 for phase in before after; do
   rc=0
   PATH="$tmp/hooks:$PATH" CPTR_TEST_CRASH="$phase" install_fixture "$n" || rc=$?
-  # Python subprocess returns -SIGKILL, translated to shell exit 247.
-  test "$rc" -eq 247
+  test "$rc" -eq 247 || test "$rc" -eq 137
   if [[ "$phase" == before ]]; then
     test ! -e /opt/cptr-toolchain
   else

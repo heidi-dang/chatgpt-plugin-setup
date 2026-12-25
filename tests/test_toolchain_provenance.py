@@ -23,6 +23,22 @@ class ProvenanceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mod.verify(dest, ["a", "b"], os.getuid())
 
+    def test_noreplace_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            source, destination = base / "stage", base / "published"
+            source.mkdir()
+            (source / "payload").write_text("fixture")
+            mod.publish_noreplace(source, destination)
+            self.assertFalse(source.exists())
+            self.assertEqual((destination / "payload").read_text(), "fixture")
+            conflict = base / "conflict"
+            conflict.mkdir()
+            with self.assertRaises(FileExistsError):
+                mod.publish_noreplace(conflict, destination)
+            self.assertTrue(conflict.is_dir())
+            self.assertEqual((destination / "payload").read_text(), "fixture")
+
     def test_foreign_unsealed_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(FileNotFoundError):

@@ -1,4 +1,6 @@
 """Root-controlled toolchain provenance, published inside the atomic tree."""
+import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -54,6 +56,23 @@ def sync_dir(p):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+def publish_noreplace(source, target):
+    """Linux atomic no-replace publication with durable parent update."""
+    source, target = pathlib.Path(source), pathlib.Path(target)
+    libc = ctypes.CDLL(None, use_errno=True)
+    renameat2 = getattr(libc, "renameat2", None)
+    if renameat2 is None:
+        raise ValueError("renameat2 is required for atomic no-replace publication")
+    renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    renameat2.restype = ctypes.c_int
+    if renameat2(-100, os.fsencode(source), -100, os.fsencode(target), 1):
+        code = ctypes.get_errno()
+        if code == errno.EEXIST:
+            raise FileExistsError(code, "toolchain destination already exists", str(target))
+        raise OSError(code, os.strerror(code), str(target))
+    sync_dir(target.parent)
+
 
 def seal(root, approved, uid):
     root = pathlib.Path(root)
@@ -116,6 +135,10 @@ if __name__ == "__main__":
             verify(path, approved, 0)
         elif action == "sync":
             sync_dir(path)
+        elif action == "publish":
+            if len(approved) != 1:
+                raise ValueError("publish requires source and target")
+            publish_noreplace(path, approved[0])
         else:
             raise ValueError("unknown action")
     except (OSError, ValueError, RuntimeError):

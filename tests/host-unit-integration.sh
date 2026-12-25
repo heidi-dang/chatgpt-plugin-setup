@@ -63,7 +63,22 @@ export CPTR_TEST_BASE="$base"
 unshare --mount --propagation private bash -s <<'BOOTSTRAP'
 set -euo pipefail
 tmp="$(mktemp -d)"
-trap 'umount /opt 2>/dev/null || true; rm -rf -- "$tmp"' EXIT
+cleanup_mounts() {
+  local rc=$? path
+  trap - EXIT
+  for path in /opt/cptr-toolchain /opt "$tmp/toolchain" "$tmp/real-opt"; do
+    if mountpoint -q "$path"; then umount "$path" || rc=1; fi
+  done
+  if ! mountpoint -q /opt/cptr-toolchain && ! mountpoint -q /opt; then
+    [[ ! -d /opt/cptr-toolchain ]] || rmdir /opt/cptr-toolchain || rc=1
+    rm -rf -- "$tmp" || rc=1
+  else
+    echo 'Private mounts remain active; refusing fixture deletion' >&2
+    rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup_mounts EXIT
 # Bind a private toolchain directory at its final path, leaving real /opt/cptr
 # visible to the host transaction. Install first in a private /opt mount.
 mkdir "$tmp/real-opt"
@@ -89,7 +104,7 @@ umount /opt
 mkdir /opt/cptr-toolchain
 mount --bind "$tmp/toolchain" /opt/cptr-toolchain
 # The empty mountpoint is an owned fixture; remove only after unmount.
-trap 'umount /opt/cptr-toolchain; rmdir /opt/cptr-toolchain; umount "$tmp/toolchain"; umount "$tmp/real-opt"; rm -rf -- "$tmp"' EXIT
+# cleanup_mounts handles all namespace mounts in reverse order.
 mkdir "$tmp/hooks"
 for cmd in groupadd useradd; do
   real="$(command -v "$cmd")"
