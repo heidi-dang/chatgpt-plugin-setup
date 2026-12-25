@@ -6,17 +6,30 @@ set -euo pipefail
 [[ "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 python3 -I "$base/host-provision-transaction.py" --verify
-[[ -d /var/lib/cptr-oneclick && ! -L /var/lib/cptr-oneclick && "$(stat -c '%u:%a' /var/lib/cptr-oneclick)" == 0:700 ]] || exit 65
-[[ ! -L /var/lib/cptr-oneclick/lock ]] || exit 65
+[[ -d /var/lib/cptr-oneclick && ! -L /var/lib/cptr-oneclick && "$(stat -c '%u:%a' /var/lib/cptr-oneclick)" == 0:700 ]] || {
+  echo 'Host state directory is not root-owned mode 0700' >&2
+  exit 65
+}
+[[ ! -L /var/lib/cptr-oneclick/lock ]] || {
+  echo 'Host state lock must not be a symlink' >&2
+  exit 65
+}
 exec 9>>/var/lib/cptr-oneclick/lock
 flock -n 9 || exit 75
 units=(cptr-backend.service cptr-mcp.service)
 for unit in "${units[@]}"; do
-  [[ "$(systemctl show -p LoadState --value "$unit")" == loaded ]] || exit 66
-  [[ "$(systemctl show -p ActiveState --value "$unit")" == inactive ]] || exit 73
-  [[ "$(systemctl show -p User --value "$unit")" == cptr ]] || exit 65
+  load_state="$(systemctl show -p LoadState --value "$unit")"
+  [[ "$load_state" == loaded ]] || { echo "Unit $unit is not loaded (state=$load_state)" >&2; exit 66; }
+  active_state="$(systemctl show -p ActiveState --value "$unit")"
+  [[ "$active_state" == inactive ]] || { echo "Unit $unit is not inactive (state=$active_state)" >&2; exit 73; }
+  service_user="$(systemctl show -p User --value "$unit")"
+  [[ "$service_user" == cptr ]] || { echo "Unit $unit has unexpected service user '${service_user:-<empty>}'" >&2; exit 65; }
 done
-[[ "$(stat -c '%U:%G:%a' /etc/cptr/mcp.env)" == root:cptr:640 ]] || exit 65
+mcp_env_identity="$(stat -c '%U:%G:%a' /etc/cptr/mcp.env)"
+[[ "$mcp_env_identity" == root:cptr:640 ]] || {
+  echo "MCP environment must be root:cptr mode 0640 (found $mcp_env_identity)" >&2
+  exit 65
+}
 started=()
 rollback() {
   local rc=$?
