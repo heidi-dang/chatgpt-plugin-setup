@@ -10,7 +10,7 @@ import time
 from contextlib import closing
 
 
-def backup(source, destination):
+def backup(source, destination, *, validate=None):
     source, destination = Path(source), Path(destination)
     if os.geteuid() == 0:
         raise ValueError("run as the database owner, not root")
@@ -46,6 +46,8 @@ def backup(source, destination):
                         raise ValueError("snapshot journal mode")
                     if dst.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                         raise ValueError("snapshot integrity check failed")
+                    if validate is not None:
+                        validate(dst)
             os.chmod(staged, 0o600)
             with staged.open("rb") as stream:
                 os.fsync(stream.fileno())
