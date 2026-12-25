@@ -82,3 +82,8 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 - d9bb6d314bdf032b7b85d95315b4d7879b88b232: bootstrap 51811145529 and full build 51811145596 completed successfully on both Ubuntu versions. Both full-build logs retrieved; each 1494 backend tests passed, 2 skipped, 160 subtests passed; authenticated MCP discovery and both active services confirmed. No boot enablement or tunnel activation.
 - Confirmed fixture cleanup fail-open on findmnt failure. Require successful nonempty enumeration and no matching mount before removal; fixed safe /tmp fixture prefix and added partial-output failure injection with sentinel preservation. Exact-SHA CI pending.
 - Publication fsync recovery and genuine digest-pinned UV binary output still require qualification. Replit not invoked; real-host gates remain open.
+
+## Publication recovery follow-up
+- Baseline 27b44c4377d651d7abf09ce49db9c387148f8d0c: bootstrap 51812262666 jobs 160179789617 and 160179790089; full build 51812262759 jobs 160179789729 and 160179790033. All four completed successfully and logs inspected. Per full-build OS: 1494 backend tests passed, 2 skipped, 160 subtests, 313 plugin tests, 5 bootstrap tests; authenticated MCP and local qualification passed.
+- Bootstrap now uses validated recovery that re-syncs regular files, manifest, directories and destination parent before provisioning. Regression injects errors at both parent sync boundaries after actual rename, rejects persistent recovery failure and mismatched provenance, and checks successful retry. This is not real power-loss proof; exact-SHA CI pending.
+- Genuine UV output remains unqualified; strict version check unchanged. No Replit or real-host tests in this batch.

@@ -54,6 +54,43 @@ class ProvenanceTests(unittest.TestCase):
             self.assertTrue(destination.is_dir())
             self.assertFalse(source.exists())
 
+    def test_recovery_after_publication_sync_failure(self):
+        for failed_parent in ("destination", "source"):
+            with self.subTest(failed_parent=failed_parent), tempfile.TemporaryDirectory() as tmp:
+                base = pathlib.Path(tmp)
+                stage = base / "stage"
+                stage.mkdir()
+                source = stage / "tree"
+                source.mkdir()
+                (source / "payload").write_text("fixture")
+                approved = ["a", "b"]
+                mod.seal(source, approved, os.getuid())
+                destination = base / "published"
+                failing = base if failed_parent == "destination" else stage
+                original = mod.sync_dir
+
+                def fail_sync(path):
+                    if path == failing:
+                        raise OSError("injected parent fsync failure")
+                    original(path)
+
+                with mock.patch.object(mod, "sync_dir", side_effect=fail_sync):
+                    with self.assertRaises(OSError):
+                        mod.publish_noreplace(source, destination)
+                self.assertFalse(source.exists())
+                self.assertTrue(destination.is_dir())
+                mod.verify(destination, approved, os.getuid())
+                with mock.patch.object(mod, "sync_dir", side_effect=OSError("persistent failure")):
+                    with self.assertRaises(OSError):
+                        mod.recover(destination, approved, os.getuid())
+                with mock.patch.object(mod, "sync_dir", wraps=original) as sync:
+                    mod.recover(destination, approved, os.getuid())
+                    self.assertEqual(sync.call_args_list[-1], mock.call(base))
+                with mock.patch.object(mod, "sync_dir") as sync:
+                    with self.assertRaises(ValueError):
+                        mod.recover(destination, ["a", "wrong"], os.getuid())
+                    sync.assert_not_called()
+
     def test_foreign_unsealed_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(FileNotFoundError):

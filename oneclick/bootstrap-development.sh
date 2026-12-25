@@ -7,7 +7,7 @@ base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Require trusted root-controlled installer source before privileged orchestration.
 [[ -z "$(find "$base" -xdev ! -type l \( ! -user root -o -perm /022 \) -print -quit)" ]] || exit 65
 verify_toolchain() {
-  python3 -I "$base/toolchain-provenance.py" verify /opt/cptr-toolchain "$2" "$3"
+  python3 -I "$base/toolchain-provenance.py" recover /opt/cptr-toolchain "$2" "$3"
   [[ "$(/opt/cptr-toolchain/bin/node -p 'process.versions.node')" == "$1" ]] || exit 65
 }
 if python3 -I "$base/host-provision-transaction.py" --has-journal; then

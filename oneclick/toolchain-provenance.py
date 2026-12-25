@@ -100,6 +100,23 @@ def verify(root, approved, uid):
     if manifest != {"approved": approved, "tree": records}:
         raise ValueError("toolchain provenance mismatch")
 
+def recover(root, approved, uid):
+    """Validate and re-establish durability before adopting a published tree."""
+    root = pathlib.Path(root)
+    verify(root, approved, uid)
+    records = snapshot(root, uid)
+    for name, entry in records.items():
+        if entry[0] == "file":
+            with (root / name).open("rb") as stream:
+                os.fsync(stream.fileno())
+    with (root / MARK).open("rb") as stream:
+        os.fsync(stream.fileno())
+    for name, entry in reversed(list(records.items())):
+        if entry[0] == "dir":
+            sync_dir(root / name)
+    sync_dir(root.parent)
+
+
 def lock(path, uid):
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
@@ -135,6 +152,8 @@ if __name__ == "__main__":
             seal(path, approved, 0)
         elif action == "verify":
             verify(path, approved, 0)
+        elif action == "recover":
+            recover(path, approved, 0)
         elif action == "sync":
             sync_dir(path)
         elif action == "publish":
