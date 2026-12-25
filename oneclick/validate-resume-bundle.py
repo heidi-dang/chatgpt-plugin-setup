@@ -25,9 +25,12 @@ def validate(release, token, uid=0):
     lines = [line for line in env.read_bytes().splitlines() if line.startswith(b"CPTR_API_TOKEN=")]
     if len(lines) != 1 or not hmac.compare_digest(lines[0]+b"\n", token.read_bytes()):
         raise ValueError("Recovery credential mismatch")
+    node = ("/opt/cptr-toolchain/bin/node" if pathlib.Path("/opt/cptr-toolchain/bin/node").is_file() else "/usr/bin/node")
+    if __import__("os").environ.get("CPTR_ONECLICK_CI") == "true" and __import__("os").environ.get("GITHUB_ACTIONS") == "true":
+        node = __import__("os").environ.get("CPTR_NODE_RUNTIME") or node
     for name, executable in (("cptr-backend", "computer/.venv/bin/cptr"), ("cptr-mcp", "plugin/dist/server/index.js")):
         unit = (bundle / "units" / (name + ".service")).read_text()
-        expected = ("ExecStart=" + str(release / executable) + " run --host 127.0.0.1 --port 8000 --headless" if name == "cptr-backend" else "ExecStart=" + ("/opt/cptr-toolchain/bin/node" if pathlib.Path("/opt/cptr-toolchain/bin/node").is_file() else "/usr/bin/node") + " " + str(release / executable))
+        expected = ("ExecStart=" + str(release / executable) + " run --host 127.0.0.1 --port 8000 --headless" if name == "cptr-backend" else "ExecStart=" + node + " " + str(release / executable))
         if [line for line in unit.splitlines() if line.strip().startswith("ExecStart=")] != [expected]:
             raise ValueError("Recovery release mismatch")
 
