@@ -21,3 +21,5 @@ jobs:
           code=$?
           test "$code" -eq 78
       - run: bash install.sh --preflight
+
+      - run: bash tests/diagnostics.sh
