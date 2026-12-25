@@ -5,7 +5,9 @@ set -euo pipefail
 [[ $# == 1 && "$1" == --qualify-local ]] || exit 64
 [[ "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec 9>/run/lock/cptr-oneclick.lock
+[[ -d /var/lib/cptr-oneclick && ! -L /var/lib/cptr-oneclick && "$(stat -c '%u:%a' /var/lib/cptr-oneclick)" == 0:700 ]] || exit 65
+[[ ! -L /var/lib/cptr-oneclick/lock ]] || exit 65
+exec 9>>/var/lib/cptr-oneclick/lock
 flock -n 9 || exit 75
 units=(cptr-backend.service cptr-mcp.service)
 for unit in "${units[@]}"; do
