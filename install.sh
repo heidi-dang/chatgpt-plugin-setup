@@ -34,7 +34,7 @@ if [[ "${1:-}" == --initialize-host ]]; then
 fi
 if [[ "${1:-}" == --install-development-local ]]; then
   shift
-  exec bash "$base/install-development-local.sh" "$@"
+  exec bash "$base/oneclick/install-development-local.sh" "$@"
 fi
 if [[ "${1:-}" == --qualify-local && $# == 1 ]]; then
   exec bash "$base/oneclick/qualify-local.sh" --qualify-local
