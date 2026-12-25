@@ -6,8 +6,10 @@ release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 65
 [[ -f "$release/build-complete" && -x "$release/computer/.venv/bin/cptr" && -f "$release/plugin/dist/server/index.js" ]] || exit 66
 [[ ! -e "$2" && ! -L "$2" ]] || exit 73
-node=/usr/bin/node
-if [[ -x /opt/cptr-toolchain/bin/node ]]; then
+node="${CPTR_NODE_RUNTIME:-}"
+if [[ -n "$node" ]]; then
+  [[ "${CPTR_ONECLICK_CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && -x "$node" ]] || exit 77
+elif [[ -x /opt/cptr-toolchain/bin/node ]]; then
   node=/opt/cptr-toolchain/bin/node
 elif [[ -x /usr/bin/node ]]; then
   node=/usr/bin/node
