@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Exercise the pinned backend's real bootstrap/recovery contract in temp storage."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+TOKEN_A = "A" * 64
+TOKEN_B = "B" * 64
+INSPECT_IDENTITY = r"""
+import asyncio
+import json
+from sqlalchemy import select
+from cptr.models import ControlApiKey, User
+from cptr.models.users import Auth
+from cptr.utils.db import get_db
+
+async def inspect():
+    async with await get_db() as db:
+        users = (await db.scalars(select(User))).all()
+        auths = (await db.scalars(select(Auth))).all()
+        keys = (await db.scalars(select(ControlApiKey))).all()
+    return {
+        "users": sorted((row.id, row.role) for row in users),
+        "auths": sorted((row.username, row.user_id) for row in auths),
+        "keys": sorted(
+            (row.user_id, row.name, tuple(sorted(row.scopes)))
+            for row in keys
+        ),
+    }
+
+print(json.dumps(asyncio.run(inspect()), sort_keys=True))
+"""
+
+
+class BackendBootstrapIntegration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if os.geteuid() == 0:
+            raise RuntimeError("Run this integration test as the unprivileged CPTR service account")
+        cls.python = Path(sys.executable).resolve()
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="cptr-bootstrap-integration-")
+        self.root = Path(self.temp.name)
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def new_data_dir(self, name: str) -> Path:
+        path = self.root / name
+        path.mkdir(mode=0o700)
+        return path
+
+    @staticmethod
+    def write_token(path: Path, token: str) -> bytes:
+        payload = f"CPTR_API_TOKEN={token}\n".encode("ascii")
+        path.write_bytes(payload)
+        path.chmod(0o600)
+        return payload
+
+    def bootstrap(self, data_dir: Path) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.pop("CPTR_DATA_DIR", None)
+        env["CPTR_DATA_DIR"] = str(data_dir)
+        env["PYTHONNOUSERSITE"] = "1"
+        return subprocess.run(
+            [
+                str(self.python),
+                "-m",
+                "cptr.oneclick_bootstrap",
+                "--fresh",
+                "--output",
+                str(data_dir / "oneclick-bootstrap.env"),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+    def identity_snapshot(self, data_dir: Path) -> dict[str, object]:
+        env = os.environ.copy()
+        env.pop("CPTR_DATA_DIR", None)
+        env["CPTR_DATA_DIR"] = str(data_dir)
+        env["PYTHONNOUSERSITE"] = "1"
+        result = subprocess.run(
+            [str(self.python), "-c", INSPECT_IDENTITY],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        return json.loads(result.stdout)
+
+    def assert_bootstrap_succeeded(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
+    def test_valid_repeat_preserves_token_and_database_identity(self) -> None:
+        data_dir = self.new_data_dir("valid-repeat")
+        token_path = data_dir / "oneclick-bootstrap.env"
+
+        first = self.bootstrap(data_dir)
+        self.assert_bootstrap_succeeded(first)
+        token_before = token_path.read_bytes()
+        inode_before = token_path.stat().st_ino
+        identity_before = self.identity_snapshot(data_dir)
+
+        second = self.bootstrap(data_dir)
+        self.assert_bootstrap_succeeded(second)
+
+        self.assertEqual(token_path.read_bytes(), token_before)
+        self.assertEqual(token_path.stat().st_ino, inode_before)
+        self.assertEqual(self.identity_snapshot(data_dir), identity_before)
+        self.assertEqual(len(identity_before["users"]), 1)
+        self.assertEqual(identity_before["auths"], [["cptr-oneclick", identity_before["users"][0][0]]])
+        self.assertEqual(len(identity_before["keys"]), 1)
+        self.assertEqual(
+            identity_before["keys"][0],
+            [
+                identity_before["users"][0][0],
+                "oneclick-readonly",
+                ["coding:read", "git:read", "task:read", "workspace:read"],
+            ],
+        )
+
+    def test_malformed_staged_credential_fails_without_replacement(self) -> None:
+        data_dir = self.new_data_dir("malformed-token")
+        token_path = data_dir / "oneclick-bootstrap.env"
+        malformed = b"CPTR_API_TOKEN=not-a-valid-token\n"
+        token_path.write_bytes(malformed)
+        token_path.chmod(0o600)
+
+        result = self.bootstrap(data_dir)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Invalid staged credential", result.stderr)
+        self.assertEqual(token_path.read_bytes(), malformed)
+        identity = self.identity_snapshot(data_dir)
+        self.assertEqual(identity, {"auths": [], "keys": [], "users": []})
+
+    def test_unsafe_credential_mode_fails_without_replacement(self) -> None:
+        data_dir = self.new_data_dir("unsafe-token-mode")
+        token_path = data_dir / "oneclick-bootstrap.env"
+        token = self.write_token(token_path, TOKEN_A)
+        token_path.chmod(0o640)
+
+        result = self.bootstrap(data_dir)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unsafe credential file", result.stderr)
+        self.assertEqual(token_path.read_bytes(), token)
+        self.assertEqual(token_path.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(self.identity_snapshot(data_dir), {"auths": [], "keys": [], "users": []})
+
+    def test_database_credential_mismatch_fails_closed_without_rotation(self) -> None:
+        data_dir = self.new_data_dir("db-mismatch")
+        self.assert_bootstrap_succeeded(self.bootstrap(data_dir))
+        identity_before = self.identity_snapshot(data_dir)
+
+        token_path = data_dir / "oneclick-bootstrap.env"
+        mismatched_token = self.write_token(token_path, TOKEN_B)
+        inode_before = token_path.stat().st_ino
+        result = self.bootstrap(data_dir)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Existing identity cannot be recovered with staged credential", result.stderr)
+        self.assertEqual(token_path.read_bytes(), mismatched_token)
+        self.assertEqual(token_path.stat().st_ino, inode_before)
+        self.assertEqual(self.identity_snapshot(data_dir), identity_before)
+
+    def test_interruption_after_token_staging_resumes_same_identity(self) -> None:
+        data_dir = self.new_data_dir("interrupted-after-token")
+        token_path = data_dir / "oneclick-bootstrap.env"
+        staged_token = self.write_token(token_path, TOKEN_A)
+        self.assertFalse((data_dir / "app.db").exists())
+
+        first_resume = self.bootstrap(data_dir)
+        self.assert_bootstrap_succeeded(first_resume)
+        identity_after_resume = self.identity_snapshot(data_dir)
+        inode_after_resume = token_path.stat().st_ino
+
+        second_resume = self.bootstrap(data_dir)
+        self.assert_bootstrap_succeeded(second_resume)
+
+        self.assertEqual(token_path.read_bytes(), staged_token)
+        self.assertEqual(token_path.stat().st_ino, inode_after_resume)
+        self.assertEqual(self.identity_snapshot(data_dir), identity_after_resume)
+        self.assertEqual(len(identity_after_resume["users"]), 1)
+        self.assertEqual(len(identity_after_resume["auths"]), 1)
+        self.assertEqual(len(identity_after_resume["keys"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

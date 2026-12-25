@@ -40,17 +40,21 @@ config_identity="$(stat -c '%U:%G:%a' /etc/cptr)"
   exit 65
 }
 token=/var/lib/cptr/data/oneclick-bootstrap.env
-if [[ -e "$token" || -L "$token" ]]; then
-  # Resume must never create a second backend identity or replace prior credentials.
-  runuser -u cptr -- python3 -I -c 'import os,re,stat,sys
-fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-s=os.fstat(fd)
-if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o077:
- print("Existing bootstrap credential is not an owner-only regular file",file=sys.stderr); raise SystemExit(65)
-if not re.fullmatch(rb"CPTR_API_TOKEN=[A-Za-z0-9_-]{64}\n",os.read(fd,256)):
- print("Existing bootstrap credential has an invalid format; it was not changed",file=sys.stderr); raise SystemExit(65)' "$token"
-  echo 'Existing backend identity verified; proceeding without credential rotation.'
-else
-  runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data "$release/computer/.venv/bin/python" -m cptr.oneclick_bootstrap --fresh --output "$token"
-fi
-echo 'Backend identity initialized or validated; configuration installation remains transactional.'
+# This pinned command validates both the staged token file and the matching
+# database user/key on every invocation. Its existing-token path refuses to
+# rotate credentials and its DB recovery path fails closed on partial/mismatched
+# identity state.
+runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data \
+  "$release/computer/.venv/bin/python" -m cptr.oneclick_bootstrap --fresh --output "$token"
+# The backend fsyncs the credential file; also persist the directory entry so
+# an interruption cannot lose the staged name after the DB transaction commits.
+python3 -I - <<'PY'
+import os
+
+fd = os.open("/var/lib/cptr/data", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+PY
+echo 'Pinned backend bootstrap identity initialized or verified; configuration installation remains transactional.'
