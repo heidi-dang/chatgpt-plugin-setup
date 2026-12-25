@@ -98,3 +98,6 @@ ba34c51a bootstrap CI 51805112866 passed both OS; Replit Free Mode exact SHA rep
 
 ## Qualification harness regression
 - Baseline 93cb63bee31d4a9fca21070b3c3b76cf92222b88 workflows 51815451981 and 51815451983 completed successfully (workflow metadata verified). Added isolated Git fixture tests to offline CI and fail-closed git status handling. New CI pending. No Replit execution.
+
+## Reserved qualification status and provenance regression
+- Baseline ac1a847e944e32167f9d3109e8343c6b437f908c bootstrap 51816572880 passed both OS, five harness tests each. Reserve exit 78 for successful offline checks; add tracked dirty and collision tests, lock owner/link/replacement tests, reuse manifest-validated snapshot. Source-parent cleanup and genuine UV remain open. New CI pending.

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Reserve 78 exclusively for successful offline qualification.
+trap 'rc=$?; if [[ "$rc" == 78 ]]; then echo "FAIL unexpected exit 78" >&2; exit 1; fi' ERR
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ $# == 1 && "$1" =~ ^[a-f0-9]{40}$ ]] || exit 64
 [[ "$(git rev-parse HEAD)" == "$1" ]] || { echo 'FAIL revision'; exit 65; }

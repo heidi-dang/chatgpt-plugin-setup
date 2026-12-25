@@ -99,12 +99,12 @@ def verify(root, approved, uid):
         manifest = json.load(stream)
     if manifest != {"approved": approved, "tree": records}:
         raise ValueError("toolchain provenance mismatch")
+    return records
 
 def recover(root, approved, uid):
     """Validate and re-establish durability before adopting a published tree."""
     root = pathlib.Path(root)
-    verify(root, approved, uid)
-    records = snapshot(root, uid)
+    records = verify(root, approved, uid)
     for name, entry in records.items():
         if entry[0] == "file":
             with (root / name).open("rb") as stream:

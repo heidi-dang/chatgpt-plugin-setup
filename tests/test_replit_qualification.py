@@ -46,6 +46,16 @@ class Qualification(unittest.TestCase):
         self.assertEqual(result.returncode, 42)
         self.assertNotIn("PASS offline regression", result.stdout)
 
+    def test_reserved_status(self):
+        self.change_check("exit 78\n")
+        result = self.run_harness(self.sha)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("PASS offline regression", result.stdout)
+
+    def test_tracked_dirty(self):
+        self.check.write_text("exit 1\n")
+        self.assertEqual(self.run_harness(self.sha).returncode, 65)
+
     def test_changed_during_run(self):
         self.change_check("touch unexpected\n")
         self.assertEqual(self.run_harness(self.sha).returncode, 65)

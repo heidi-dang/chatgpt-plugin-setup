@@ -120,6 +120,34 @@ class ProvenanceTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 mod.lock(root / "link", os.getuid())
 
+    def test_lock_owner_hardlink_and_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "lock"
+            fd = mod.lock(path, os.getuid())
+            try:
+                with self.assertRaises(ValueError):
+                    mod.validate_lock(fd, path, os.getuid() + 1)
+                alias = path.with_name("alias")
+                os.link(path, alias)
+                with self.assertRaises(ValueError):
+                    mod.validate_lock(fd, path, os.getuid())
+                alias.unlink()
+                path.rename(alias)
+                path.touch(mode=0o600)
+                with self.assertRaises(ValueError):
+                    mod.validate_lock(fd, path, os.getuid())
+            finally:
+                os.close(fd)
+
+    def test_recover_uses_validated_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "payload").write_text("fixture")
+            mod.seal(root, ["a"], os.getuid())
+            with mock.patch.object(mod, "snapshot", wraps=mod.snapshot) as snapshot:
+                mod.recover(root, ["a"], os.getuid())
+                snapshot.assert_called_once_with(root, os.getuid())
+
     def test_unsafe_link(self):
         with tempfile.TemporaryDirectory() as tmp:
             (pathlib.Path(tmp) / "escape").symlink_to("/etc")
