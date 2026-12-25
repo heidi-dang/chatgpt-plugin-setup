@@ -34,6 +34,34 @@ class RollbackTests(unittest.TestCase):
                 raise Crash(at)
         return fault
 
+    def test_deferred_commit(self):
+        tx = self.make()
+        tx.begin(b"payload", defer_commit=True)
+        self.assertEqual(tx.read()["phase"], "published")
+        self.assertEqual(self.make().commit(), "committed")
+        self.assertEqual(self.make().commit(), "committed")
+
+    def test_deferred_rollback(self):
+        self.make().begin(b"payload", defer_commit=True)
+        self.assertTrue(self.make().rollback())
+        self.assertFalse((self.dest / "artifact.txt").exists())
+
+    def test_destination_replacement_rejected(self):
+        self.make().begin(b"payload", defer_commit=True)
+        old = self.root / "old"
+        self.dest.rename(old)
+        self.dest.mkdir(mode=0o700)
+        with self.assertRaises(MOD.RollbackError):
+            self.make().rollback()
+        self.assertEqual((old / "artifact.txt").read_bytes(), b"payload")
+
+    def test_commit_before_publication_rejected(self):
+        with self.assertRaises(Crash):
+            self.make(self.crash_on("after_journal:published")).begin(b"payload")
+        with self.assertRaises(MOD.RollbackError):
+            self.make().commit()
+        self.assertFalse((self.dest / "artifact.txt").exists())
+
     def test_committed_publication_is_preserved(self):
         tx = self.make()
         tx.begin(b"committed")
