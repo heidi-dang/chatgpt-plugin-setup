@@ -130,7 +130,7 @@ def main():
     if stat.S_IMODE(state.stat().st_mode) != 0o700:
         raise ValueError("Transaction directory must have mode 0700")
     sync_dir(state.parent)
-    fd = os.open("/run/lock/cptr-oneclick.lock",
+    fd = os.open(state / "lock",
                  os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "w") as lock:
         info = os.fstat(lock.fileno())

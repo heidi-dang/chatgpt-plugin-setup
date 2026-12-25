@@ -5,7 +5,14 @@ set -euo pipefail
 [[ "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "$base/preflight.sh"
-exec 9>/run/lock/cptr-oneclick.lock
+state=/var/lib/cptr-oneclick
+if [[ ! -e "$state" && ! -L "$state" ]]; then
+  mkdir -m 0700 "$state" || exit 75
+fi
+[[ -d "$state" && ! -L "$state" && "$(stat -c '%u:%a' "$state")" == 0:700 ]] || exit 65
+[[ ! -L "$state/lock" ]] || exit 65
+umask 077
+exec 9>>"$state/lock"
 flock -n 9 || exit 75
 for path in /etc/cptr /var/lib/cptr /opt/cptr; do
   [[ ! -e "$path" && ! -L "$path" ]] || { echo "Existing CPTR path: $path" >&2; exit 73; }
@@ -41,6 +48,7 @@ make_dir() {
 }
 make_dir /etc/cptr 0750 root:cptr
 make_dir /opt/cptr 0755 root:root
+make_dir /opt/cptr/releases 0755 root:root
 make_dir /var/lib/cptr 0750 root:cptr
 make_dir /var/lib/cptr/data 0700 cptr:cptr
 make_dir /var/lib/cptr/mcp 0700 cptr:cptr

@@ -35,3 +35,5 @@ jobs:
       - run: python3 tests/test_probe.py
 
       - run: python3 tests/test_local_unit_transaction.py
+
+      - run: sudo env GITHUB_ACTIONS=true bash tests/host-unit-integration.sh --ephemeral-ci

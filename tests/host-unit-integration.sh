@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Run only on a disposable GitHub-hosted runner with a real systemd manager.
+[[ "${GITHUB_ACTIONS:-}" == true && "${1:-}" == --ephemeral-ci && "$(id -u)" == 0 ]] || exit 77
+base="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+bash "$base/install.sh" --provision-fresh-host
+cleanup() {
+  rm -f /etc/systemd/system/cptr-backend.service /etc/systemd/system/cptr-mcp.service
+  systemctl daemon-reload
+  rm -f /etc/cptr/mcp.env
+  rm -rf /opt/cptr/releases/qualification-fixture
+  rmdir /etc/cptr /opt/cptr/releases /opt/cptr /var/lib/cptr/data /var/lib/cptr/mcp /var/lib/cptr
+  userdel cptr
+  groupdel cptr
+  rm -f /var/lib/cptr-oneclick/lock
+  rmdir /var/lib/cptr-oneclick
+}
+trap cleanup EXIT
+[[ "$(stat -c '%U:%G:%a' /var/lib/cptr/data)" == cptr:cptr:700 ]]
+[[ "$(stat -c '%U:%G:%a' /etc/cptr)" == root:cptr:750 ]]
+if bash "$base/install.sh" --provision-fresh-host; then exit 1; fi
+bundle=/opt/cptr/releases/qualification-fixture/bundle
+install -d -m 0700 "$bundle/units"
+printf 'TOKEN=fixture-only\n' > "$bundle/mcp.env"
+chmod 0600 "$bundle/mcp.env"
+for unit in cptr-backend cptr-mcp; do
+  cat > "$bundle/units/$unit.service" <<'UNIT'
+[Unit]
+Description=CPTR isolated qualification fixture
+[Service]
+Type=oneshot
+User=cptr
+Group=cptr
+ExecStart=/bin/true
+[Install]
+WantedBy=multi-user.target
+UNIT
+done
+systemd-analyze verify "$bundle/units/"*.service
+bash "$base/install.sh" --install-local-units "$bundle"
+[[ "$(stat -c '%U:%G:%a' /etc/cptr/mcp.env)" == root:cptr:640 ]]
+cmp "$bundle/mcp.env" /etc/cptr/mcp.env
+for unit in cptr-backend cptr-mcp; do
+  [[ "$(systemctl show -p LoadState --value "$unit.service")" == loaded ]]
+  if systemctl is-active --quiet "$unit.service" || systemctl is-enabled --quiet "$unit.service"; then exit 1; fi
+done
+if bash "$base/install.sh" --install-local-units "$bundle"; then exit 1; fi
+cmp "$bundle/mcp.env" /etc/cptr/mcp.env
+bash "$base/cptrctl" recover-local-units
+echo "Actual fresh host provisioning and inactive unit transaction qualified"

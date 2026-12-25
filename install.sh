@@ -2,7 +2,7 @@
 set -euo pipefail
 # Initial bootstrap: intentionally refuses deployment until release qualification.
 if [[ "${1:-}" == --help ]]; then
-  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --install-local-units BUNDLE installs inactive qualification units.'
+  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --install-local-units BUNDLE installs inactive qualification units.'
   exit 0
 fi
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +20,9 @@ fi
 if [[ "${1:-}" == --configure-tunnel ]]; then
   shift
   exec python3 "$base/oneclick/configure-tunnel.py" "$@"
+fi
+if [[ "${1:-}" == --provision-fresh-host && $# == 1 ]]; then
+  exec bash "$base/oneclick/provision-host.sh" --fresh-development-host
 fi
 if [[ "${1:-}" == --install-local-units ]]; then
   shift
