@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[[ $# == 0 ]] || exit 64
+printf 'revision=%s\n' "$(git rev-parse HEAD)"
+printf 'tracked-diff-sha256=%s\n' "$(git diff HEAD --binary | sha256sum | cut -d' ' -f1)"
+python3 --version
+bash --version | head -n 1
+for script in install.sh cptrctl oneclick/*.sh tests/*.sh; do bash -n "$script"; done
+bash install.sh --help
+rc=0
+bash install.sh || rc=$?
+test "$rc" -eq 78
+for test in diagnostics staging service-render preparation installer-dispatch; do
+  printf 'RUN tests/%s.sh\n' "$test"
+  bash "tests/$test.sh"
+done
+for test in tunnel probe local_unit_transaction toolchain resume_bundle; do
+  printf 'RUN tests/test_%s.py\n' "$test"
+  python3 "tests/test_$test.py"
+done
