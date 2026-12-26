@@ -57,6 +57,16 @@ class Tests(unittest.TestCase):
             self.tx().run("resume")
         self.assertEqual(self.tx().path.read_bytes(), before)
 
+    def test_artifact_mismatch_preserves_journal(self):
+        self.manifest["release_tuple"] = " ".join(["a"*40, "b"*40, "c"*40])
+        self.manifest["artifact_digest"] = "a"*64
+        self.tx().run("fresh")
+        before = self.tx().path.read_bytes()
+        self.manifest["artifact_digest"] = "b"*64
+        with self.assertRaises(mod.InstallerError):
+            self.tx().run("resume")
+        self.assertEqual(self.tx().path.read_bytes(), before)
+
     def test_invalid_release_tuple(self):
         self.manifest["release_tuple"] = "invalid"
         with self.assertRaises(mod.InstallerError):

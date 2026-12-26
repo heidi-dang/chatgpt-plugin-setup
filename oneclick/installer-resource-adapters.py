@@ -1,5 +1,7 @@
 """Privileged development-only adapters for the installer coordinator."""
 import argparse
+import hashlib
+import json
 import re
 import sys
 import os
@@ -100,6 +102,37 @@ def release_tuple(release):
     return " ".join(expected)
 
 
+def artifact_digest(release, uid=0):
+    """Bind staged content, excluding the separately verified generated bundle."""
+    digest = hashlib.sha256()
+    for directory, dirs, files in os.walk(release, followlinks=False):
+        parent = Path(directory)
+        if parent == release and "bundle" in dirs:
+            dirs.remove("bundle")
+        for name in sorted(dirs + files):
+            path = parent / name
+            info = path.lstat()
+            if info.st_uid != uid:
+                raise ValueError("Foreign release resource")
+            if stat.S_ISLNK(info.st_mode):
+                value = ["link", os.readlink(path)]
+            elif info.st_mode & 0o022:
+                raise ValueError("Writable release resource")
+            elif stat.S_ISDIR(info.st_mode):
+                value = ["dir", stat.S_IMODE(info.st_mode)]
+            elif stat.S_ISREG(info.st_mode):
+                h = hashlib.sha256()
+                with path.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(1048576), b""):
+                        h.update(chunk)
+                value = ["file", stat.S_IMODE(info.st_mode), h.hexdigest()]
+            else:
+                raise ValueError("Unsupported release resource")
+            digest.update(json.dumps([str(path.relative_to(release)), value], separators=(",", ":")).encode() + b"\\n")
+        dirs.sort()
+    return digest.hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Development-only installer for a provisioned host and staged release")
     parser.add_argument("mode", choices=("fresh", "resume", "status", "verify"))
@@ -124,7 +157,7 @@ def main():
         pins = release_tuple(release)
         state = Path("/var/lib/cptr-oneclick")
         trusted(state)
-        manifest = dict(release=str(release), node=args.node, node_digest=args.node_digest, uv_digest=args.uv_digest, release_tuple=pins)
+        manifest = dict(release=str(release), node=args.node, node_digest=args.node_digest, uv_digest=args.uv_digest, release_tuple=pins, artifact_digest=artifact_digest(release))
         adapters = dict(toolchain=Toolchain(), host=Host(), database=Database(), bundle=Bundle(), units=Units())
         print(core["Installer"](state, manifest, adapters).run(args.mode))
 
