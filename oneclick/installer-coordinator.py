@@ -34,11 +34,13 @@ class Installer:
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != self.uid or stat.S_IMODE(info.st_mode) != 0o700:
             raise InstallerError("Untrusted installer state")
         self.binding = (info.st_dev, info.st_ino)
-        if not isinstance(manifest, dict) or set(manifest) != {"release", "node", "node_digest", "uv_digest"}:
+        if not isinstance(manifest, dict) or set(manifest) not in ({"release", "node", "node_digest", "uv_digest"}, {"release", "node", "node_digest", "uv_digest", "release_tuple"}):
             raise InstallerError("Invalid manifest")
         for key, pattern in (("release", r"/opt/cptr/releases/[A-Za-z0-9_-]+"), ("node", r"22\.[0-9]+\.[0-9]+"), ("node_digest", r"[a-f0-9]{64}"), ("uv_digest", r"[a-f0-9]{64}")):
             if not isinstance(manifest[key], str) or not re.fullmatch(pattern, manifest[key]):
                 raise InstallerError("Invalid manifest field: " + key)
+        if "release_tuple" in manifest and (not isinstance(manifest["release_tuple"], str) or not re.fullmatch(r"[a-f0-9]{40}( [a-f0-9]{40}){2}", manifest["release_tuple"])):
+            raise InstallerError("Invalid release tuple")
         if tuple(adapters) != STEPS:
             raise InstallerError("Invalid adapter order")
         self.manifest = dict(manifest)

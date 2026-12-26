@@ -1,5 +1,7 @@
 """Privileged development-only adapters for the installer coordinator."""
 import argparse
+import re
+import sys
 import os
 from pathlib import Path
 import runpy
@@ -29,7 +31,7 @@ def python(name, *args):
 
 class Toolchain:
     def verify(self, m):
-        python("toolchain-provenance.py", "recover", "/opt/cptr-toolchain", m["node_digest"], m["uv_digest"])
+        python("toolchain-provenance.py", "verify", "/opt/cptr-toolchain", m["node_digest"], m["uv_digest"])
         version = subprocess.check_output(["/opt/cptr-toolchain/bin/node", "-p", "process.versions.node"], text=True).strip()
         if version != m["node"]:
             raise ValueError("Node version mismatch")
@@ -38,6 +40,7 @@ class Toolchain:
         if not os.path.lexists("/opt/cptr-toolchain"):
             script("provision-dependencies.sh", "--fresh-development-host")
             script("acquire-toolchain.sh", m["node"], m["node_digest"], m["uv_digest"])
+        python("toolchain-provenance.py", "recover", "/opt/cptr-toolchain", m["node_digest"], m["uv_digest"])
         self.verify(m)
 
 
@@ -82,3 +85,52 @@ def trusted(path):
         raise ValueError("Untrusted directory")
 
 
+
+def release_tuple(release):
+    for path in (Path("/opt"), Path("/opt/cptr"), Path("/opt/cptr/releases"), release):
+        trusted(path)
+    marker = release / "build-complete"
+    info = marker.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:
+        raise ValueError("Untrusted release marker")
+    pins = dict(line.split("=", 1) for line in (BASE / "releases.env").read_text().splitlines() if line and not line.startswith("#"))
+    expected = [pins[key] for key in ("BACKEND_SHA", "PLUGIN_SHA", "EXTENSION_SHA")]
+    if any(not re.fullmatch(r"[0-9a-f]{40}", sha) for sha in expected) or marker.read_text().split() != expected:
+        raise ValueError("Release tuple mismatch")
+    return " ".join(expected)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Development-only installer for a provisioned host and staged release")
+    parser.add_argument("mode", choices=("fresh", "resume", "status", "verify"))
+    parser.add_argument("release")
+    parser.add_argument("node")
+    parser.add_argument("node_digest")
+    parser.add_argument("uv_digest")
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        raise SystemExit(77)
+    trusted(BASE)
+    for path in BASE.iterdir():
+        info = path.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+            raise ValueError("Untrusted installer source")
+    lock = runpy.run_path(str(BASE / "global-installer-lock.py"))
+    with lock["locked"]() as fd:
+        os.environ[lock["KEY"]] = str(fd)
+        release = Path(args.release)
+        if not re.fullmatch(r"/opt/cptr/releases/[A-Za-z0-9_-]+", str(release)):
+            raise ValueError("Invalid release path")
+        pins = release_tuple(release)
+        state = Path("/var/lib/cptr-oneclick")
+        trusted(state)
+        manifest = dict(release=str(release), node=args.node, node_digest=args.node_digest, uv_digest=args.uv_digest, release_tuple=pins)
+        adapters = dict(toolchain=Toolchain(), host=Host(), database=Database(), bundle=Bundle(), units=Units())
+        print(core["Installer"](state, manifest, adapters).run(args.mode))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit("Development installer failed: " + str(error))
