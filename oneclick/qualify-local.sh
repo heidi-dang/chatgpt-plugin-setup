@@ -5,6 +5,10 @@ set -euo pipefail
 [[ $# == 1 && "$1" == --qualify-local ]] || exit 64
 [[ "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
+  exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/qualify-local.sh" "$@"
+fi
+/usr/bin/python3 -I "$base/global-installer-lock.py" check
 python3 -I "$base/host-provision-transaction.py" --verify
 [[ -d /var/lib/cptr-oneclick && ! -L /var/lib/cptr-oneclick && "$(stat -c '%u:%a' /var/lib/cptr-oneclick)" == 0:700 ]] || {
   echo 'Host state directory is not root-owned mode 0700' >&2

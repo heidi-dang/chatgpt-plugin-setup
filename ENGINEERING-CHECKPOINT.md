@@ -284,3 +284,5 @@ E3/E4 intermediate: added concrete command adapters for toolchain and host, and 
 E2 intermediate: global lock primitive at /var/lib/.cptr-installer.lock, validates inherited descriptor and passes it to subprocesses; five tests added. Not yet wired into direct entry points. Previous bootstrap 51871636003 passed both OS; cross-build pending. No acceptance.
 
 E2 integration: seven privileged shell entry points now re-exec under global lock with PID guard and inherited descriptor validation; adapter command passes inherited fd. Existing resource locks unchanged. Python direct entry and install-toolchain/qualification paths still require audit. Unified CLI and read-only resource verification not yet exposed. CI pending.
+
+E2 remediation: exact-SHA bootstrap 51871836699 failed both OS because isolated bootstrap fixture omitted new lock dependency. Copy actual helper, retain assertions. Extend global guard to standalone toolchain and qualification shell entries. Retest pending; direct Python paths and unified CLI remain open.
