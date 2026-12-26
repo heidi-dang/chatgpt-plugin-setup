@@ -282,3 +282,5 @@ Resume-only decision engine with manifest binding, exclusive lock, durable progr
 E3/E4 intermediate: added concrete command adapters for toolchain and host, and pinned database resume. Not wired into CLI: database verification currently mutates, bundle/unit boundaries overlap, and global direct-entry lock remains unresolved. Do not activate these adapters until separate read-only verification and lock contracts are implemented. No acceptance claimed.
 
 E2 intermediate: global lock primitive at /var/lib/.cptr-installer.lock, validates inherited descriptor and passes it to subprocesses; five tests added. Not yet wired into direct entry points. Previous bootstrap 51871636003 passed both OS; cross-build pending. No acceptance.
+
+E2 integration: seven privileged shell entry points now re-exec under global lock with PID guard and inherited descriptor validation; adapter command passes inherited fd. Existing resource locks unchanged. Python direct entry and install-toolchain/qualification paths still require audit. Unified CLI and read-only resource verification not yet exposed. CI pending.

@@ -44,8 +44,19 @@ if __name__ == "__main__":
     if os.geteuid() != 0:
         sys.exit(77)
     try:
-        if len(sys.argv) < 3 or sys.argv[1] != "run":
+        if sys.argv[1:] == ["check"]:
+            if KEY not in os.environ:
+                sys.exit(65)
+            with locked():
+                pass
+            sys.exit(0)
+        if len(sys.argv) < 3 or sys.argv[1] not in ("run", "entry"):
             sys.exit(64)
+        if sys.argv[1] == "entry":
+            with locked() as fd:
+                os.set_inheritable(fd, True)
+                env = {**os.environ, KEY: str(fd), "CPTR_INSTALLER_ENTRY_PID": str(os.getpid())}
+                os.execve("/bin/bash", ["/bin/bash", *sys.argv[2:]], env)
         sys.exit(run(sys.argv[2:]))
     except BlockingIOError:
         sys.exit(75)

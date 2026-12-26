@@ -9,6 +9,10 @@ case "$(uname -m)" in
   *) exit 65 ;;
 esac
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
+  exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/acquire-toolchain.sh" "$@"
+fi
+/usr/bin/python3 -I "$base/global-installer-lock.py" check
 umask 077
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT

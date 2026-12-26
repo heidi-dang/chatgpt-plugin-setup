@@ -2,6 +2,11 @@
 set -euo pipefail
 # Explicit development-host dependency provisioning. No third-party apt repositories.
 [[ $# == 1 && "$1" == --fresh-development-host && "$(id -u)" == 0 ]] || exit 77
+base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
+  exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/provision-dependencies.sh" "$@"
+fi
+/usr/bin/python3 -I "$base/global-installer-lock.py" check
 . /etc/os-release
 [[ "$ID" == ubuntu && ( "$VERSION_ID" == 22.04 || "$VERSION_ID" == 24.04 ) ]] || exit 65
 for path in /etc/cptr /var/lib/cptr /opt/cptr; do

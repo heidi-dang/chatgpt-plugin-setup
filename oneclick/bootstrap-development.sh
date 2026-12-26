@@ -4,6 +4,10 @@ set -euo pipefail
 [[ $# == 3 && "$(id -u)" == 0 ]] || exit 64
 [[ "$1" =~ ^22\.[0-9]+\.[0-9]+$ && "$2" =~ ^[a-f0-9]{64}$ && "$3" =~ ^[a-f0-9]{64}$ ]] || exit 65
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
+  exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/bootstrap-development.sh" "$@"
+fi
+/usr/bin/python3 -I "$base/global-installer-lock.py" check
 # Require trusted root-controlled installer source before privileged orchestration.
 [[ -z "$(find "$base" -xdev ! -type l \( ! -user root -o -perm /022 \) -print -quit)" ]] || exit 65
 verify_toolchain() {

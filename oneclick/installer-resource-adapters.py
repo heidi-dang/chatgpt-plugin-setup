@@ -10,8 +10,13 @@ BASE = Path(__file__).resolve().parent
 core = runpy.run_path(str(BASE / "installer-coordinator.py"))
 
 
+def inherited_fds():
+    value = os.environ.get("CPTR_INSTALLER_LOCK_FD")
+    return () if value is None else (int(value),)
+
+
 def command(*args):
-    subprocess.run(args, check=True)
+    subprocess.run(args, check=True, pass_fds=inherited_fds())
 
 
 def script(name, *args):

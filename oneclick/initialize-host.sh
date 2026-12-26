@@ -4,6 +4,10 @@ set -euo pipefail
 [[ $# == 1 ]] || { echo 'Usage: initialize-host.sh ROOT_OWNED_RELEASE' >&2; exit 64; }
 [[ "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
+  exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/initialize-host.sh" "$@"
+fi
+/usr/bin/python3 -I "$base/global-installer-lock.py" check
 release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/opt/cptr/releases/[a-zA-Z0-9_-]+$ ]] || {
   echo 'Release path is outside the approved /opt/cptr/releases layout' >&2

@@ -3,6 +3,10 @@ set -euo pipefail
 # Development-only orchestration for an already built, root-sealed final-path release.
 [[ $# == 1 && "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
+  exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/install-development-local.sh" "$@"
+fi
+/usr/bin/python3 -I "$base/global-installer-lock.py" check
 release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/opt/cptr/releases/[a-zA-Z0-9_-]+$ ]] || exit 65
 for dir in /opt /opt/cptr /opt/cptr/releases "$release" /var/lib/cptr-oneclick; do
