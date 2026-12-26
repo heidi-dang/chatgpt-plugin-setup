@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -179,6 +180,14 @@ class BackendBootstrapIntegration(unittest.TestCase):
             identity_before["keys"][0][3],
             ["coding:read", "git:read", "task:read", "workspace:read"],
         )
+
+    def test_offline_verifier_preserves_real_identity(self):
+        data_dir = self.new_data_dir("offline-verifier")
+        self.assert_bootstrap_succeeded(self.bootstrap(data_dir))
+        verify = runpy.run_path(str(Path(__file__).with_name("verify-database-identity.py")))["verify"]
+        before = {p.name: p.read_bytes() for p in data_dir.iterdir() if p.is_file()}
+        verify(data_dir)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in data_dir.iterdir() if p.is_file()})
 
     def test_malformed_staged_credential_fails_without_replacement(self) -> None:
         data_dir = self.new_data_dir("malformed-token")

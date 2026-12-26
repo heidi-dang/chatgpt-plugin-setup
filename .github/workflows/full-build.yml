@@ -53,6 +53,7 @@ jobs:
           [[ "$integration_dir" =~ ^/tmp/cptr-bootstrap-test\.[A-Za-z0-9]{8}$ ]]
           trap 'sudo rm -rf -- "$integration_dir"' EXIT
           sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/tests/backend-bootstrap-integration.py" "$integration_dir/backend-bootstrap-integration.py"
+          sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/oneclick/verify-database-identity.py" "$integration_dir/verify-database-identity.py"
           sudo runuser -u cptr -- env PYTHONDONTWRITEBYTECODE=1 "$release/computer/.venv/bin/python" "$integration_dir/backend-bootstrap-integration.py"
           # Genuine migration-generated database, isolated from service data.
           for file in sqlite-backup.py sqlite-restore.py; do
