@@ -206,6 +206,48 @@ class RollbackTests(unittest.TestCase):
 class CleanupSyncTests(unittest.TestCase):
     setUp = RollbackTests.setUp
     make = RollbackTests.make
+    def test_zero_payload_write(self):
+        from unittest.mock import patch
+        original = os.write
+        def write(fd, data):
+            if bytes(data) == b"payload":
+                # Raise on a second attempt so the old implementation cannot hang CI.
+                if write.seen:
+                    raise AssertionError("zero write retried")
+                write.seen = True
+                return 0
+            return original(fd, data)
+        write.seen = False
+        with patch.object(MOD.os, "write", side_effect=write):
+            with self.assertRaisesRegex(OSError, "Short payload"):
+                self.make().begin(b"payload")
+        self.assertEqual(self.make().recover(), "rolled-back")
+        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertEqual(list(self.state.glob("payload-*")), [])
+
+    def test_failed_journal_sync_cleans_own_temp(self):
+        from unittest.mock import patch
+        foreign = self.state / ".rollback-foreign"
+        foreign.write_bytes(b"keep")
+        with patch.object(MOD.os, "fsync", side_effect=[OSError("file sync"), None]):
+            with self.assertRaisesRegex(OSError, "file sync"):
+                self.make().begin(b"payload")
+        self.assertEqual(list(self.state.glob(".rollback-*")), [foreign])
+        self.assertEqual(foreign.read_bytes(), b"keep")
+        self.assertIsNone(self.make().read())
+
+    def test_terminal_foreign_target_and_stage_preserved(self):
+        tx = self.make()
+        tx.begin(b"payload", defer_commit=True)
+        tx.rollback()
+        for path in (tx.target, tx._staged()):
+            path.write_bytes(b"foreign")
+            with self.assertRaisesRegex(MOD.RollbackError, "Unexpected file"):
+                self.make().recover()
+            self.assertEqual(path.read_bytes(), b"foreign")
+            path.unlink()
+        self.assertEqual(self.make().recover(), "rolled-back")
+
     def test_commit_unlink_sync_retry(self):
         from unittest.mock import patch
         tx = self.make()

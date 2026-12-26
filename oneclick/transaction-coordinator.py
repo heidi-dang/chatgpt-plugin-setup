@@ -73,11 +73,15 @@ class Coordinator:
         data = json.dumps({"version": 2, "ids": self.ids, "names": list(self.names),
                            "binding": self.binding, "phase": phase}).encode()
         tmp = self.state / (".coordinator-" + uuid.uuid4().hex)
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(tmp, self.path)
+        with rb.journal_temp(tmp) as fd:
+            view = memoryview(data)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise OSError("Short coordinator journal write")
+                view = view[written:]
+            os.fsync(fd)
+            os.replace(tmp, self.path)
         rb.sync_directory(self.state)
         self.fault("global:" + phase)
 

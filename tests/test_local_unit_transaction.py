@@ -136,6 +136,38 @@ class UnitTransactionTests(unittest.TestCase):
         self.assertFalse(scratch.exists())
         self.assertFalse(self.tx.journal.exists())
 
+    def test_retry_sync_after_target_unlink(self):
+        transaction = "c" * 32
+        target = self.tx.targets[0]
+        scratch = self.tx.scratch(target, transaction)
+        scratch.write_text("ours")
+        os.link(scratch, target)
+        self.tx.record(transaction, "installing")
+        with patch.object(MODULE, "sync_dir", side_effect=OSError("sync")):
+            with self.assertRaisesRegex(OSError, "sync"):
+                self.tx.recover()
+        self.assertFalse(target.exists())
+        self.assertTrue(self.tx.journal.exists())
+        with patch.object(MODULE, "sync_dir", wraps=MODULE.sync_dir) as sync:
+            self.tx.recover()
+        self.assertIn(unittest.mock.call(self.config), sync.call_args_list)
+        self.assertIn(unittest.mock.call(self.units), sync.call_args_list)
+        self.assert_clean()
+
+    def test_retry_sync_after_journal_unlink(self):
+        self.tx.record("d" * 32, "committed")
+        original = MODULE.sync_dir
+        def fail(path):
+            if path == self.state and not self.tx.journal.exists():
+                raise OSError("journal sync")
+            original(path)
+        with patch.object(MODULE, "sync_dir", side_effect=fail):
+            with self.assertRaisesRegex(OSError, "journal sync"):
+                self.tx.recover()
+        with patch.object(MODULE, "sync_dir", wraps=original) as sync:
+            self.tx.recover()
+        sync.assert_called_once_with(self.state)
+
     def test_recovery_preserves_replacement_file(self):
         transaction = "b" * 32
         target = self.tx.targets[0]

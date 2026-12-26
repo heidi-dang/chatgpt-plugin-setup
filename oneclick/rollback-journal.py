@@ -40,6 +40,26 @@ def sync_directory(path):
         os.close(fd)
 
 
+@contextlib.contextmanager
+def journal_temp(path):
+    """Clean only the inode created by this invocation before publication."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        owned = identity(os.fstat(fd))
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+    except BaseException:
+        if os.path.lexists(path):
+            info = path.lstat()
+            if identity(info) != owned or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise RollbackError("Foreign journal temporary file: preserve")
+            path.unlink()
+            sync_directory(path.parent)
+        raise
+
+
 def inspect_directory(path, uid):
     for ancestor in path.parents:
         if ancestor.is_symlink():
@@ -147,8 +167,7 @@ class Transaction:
         self.validate(self.doc)
         payload = (json.dumps(self.doc, sort_keys=True, separators=(",", ":")) + "\n").encode()
         tmp = self.state / (".rollback-" + uuid.uuid4().hex)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
+        with journal_temp(tmp) as fd:
             view = memoryview(payload)
             while view:
                 written = os.write(fd, view)
@@ -156,14 +175,12 @@ class Transaction:
                     raise OSError('Short journal write')
                 view = view[written:]
             os.fsync(fd)
-        finally:
-            os.close(fd)
-        # Keep a single durable journal as the transaction's authority.
-        if os.path.lexists(self.journal):
-            old = self.read()
-            if old["transaction"] != self.doc["transaction"]:
-                raise RollbackError("Foreign rollback transaction")
-        os.replace(tmp, self.journal)
+            # Keep a single durable journal as the transaction's authority.
+            if os.path.lexists(self.journal):
+                old = self.read()
+                if old["transaction"] != self.doc["transaction"]:
+                    raise RollbackError("Foreign rollback transaction")
+            os.replace(tmp, self.journal)
         sync_directory(self.state)
         self.fault("after_journal:" + self.doc["phase"])
 
@@ -224,7 +241,10 @@ class Transaction:
             try:
                 view = memoryview(payload)
                 while view:
-                    view = view[os.write(fd, view):]
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise OSError("Short payload write")
+                    view = view[written:]
                 os.fsync(fd)
                 self.doc["identity"] = identity(os.fstat(fd))
                 self.doc["digest"] = hashlib.sha256(payload).hexdigest()
@@ -273,6 +293,8 @@ class Transaction:
         if self.doc is None:
             return False
         if self.doc["phase"] == "rolled-back":
+            if os.path.lexists(self.target) or os.path.lexists(self._staged()):
+                raise RollbackError("Unexpected file after rollback")
             sync_directory(self.target_dir)
             sync_directory(self.state)
             return False

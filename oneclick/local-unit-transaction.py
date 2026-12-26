@@ -53,6 +53,7 @@ class Transaction:
 
     def recover(self):
         if not self.journal.exists():
+            sync_dir(self.state)
             return
         entry = json.loads(self.journal.read_text())
         transaction = entry["transaction"]
@@ -69,6 +70,9 @@ class Transaction:
                     sync_dir(target.parent)
             scratch.unlink()
             sync_dir(scratch.parent)
+        # Retry directory durability even when a prior unlink already succeeded.
+        for parent in dict.fromkeys(target.parent for target in self.targets):
+            sync_dir(parent)
         if phase == "installing":
             self.run(["systemctl", "daemon-reload"])
         self.journal.unlink()
