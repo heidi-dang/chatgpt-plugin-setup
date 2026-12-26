@@ -56,6 +56,20 @@ class UnitTransactionTests(unittest.TestCase):
         self.assertFalse(self.tx.journal.exists())
         self.assertEqual(self.calls[-1], ["systemctl", "daemon-reload"])
 
+    def test_verify_missing_preserves_workspace(self):
+        with self.assertRaises(OSError):
+            self.tx.verify(self.bundle)
+        self.assert_clean()
+        self.assertEqual(self.calls, [])
+
+    def test_verify_pending_preserves_journal(self):
+        self.tx.record("a" * 32, "installing")
+        before = self.tx.journal.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Pending"):
+            self.tx.verify(self.bundle)
+        self.assertEqual(self.tx.journal.read_bytes(), before)
+        self.assertEqual(self.calls, [])
+
     def test_refuses_backend_environment_override(self):
         (self.bundle / "backend.env").write_text("CPTR_DATA_DIR=/tmp\n")
         with self.assertRaises(ValueError):

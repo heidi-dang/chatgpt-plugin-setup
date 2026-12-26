@@ -78,18 +78,24 @@ class Transaction:
         self.journal.unlink()
         sync_dir(self.state)
 
+    def verify(self, bundle):
+        if os.path.lexists(self.journal) or os.path.lexists(self.pending):
+            raise ValueError("Pending local unit recovery")
+        sources = (bundle / "backend.env", bundle / "mcp.env", *(bundle / "units" / unit for unit in UNITS))
+        for index, (source, target) in enumerate(zip(sources, self.targets)):
+            info = target.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                    or info.st_gid != (0 if index >= 2 else self.gid)
+                    or stat.S_IMODE(info.st_mode) != (0o644 if index >= 2 else 0o640)
+                    or target.read_bytes() != source.read_bytes()):
+                raise ValueError("Existing installation differs from bundle")
+
     def install(self, bundle):
         self.recover()
         sources = (bundle / "backend.env", bundle / "mcp.env", *(bundle / "units" / unit for unit in UNITS))
         # A completed transaction may be retried only with exactly the same files.
         if all(os.path.lexists(target) for target in self.targets):
-            for index, (source, target) in enumerate(zip(sources, self.targets)):
-                info = target.lstat()
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
-                        or info.st_gid != (0 if index >= 2 else self.gid)
-                        or stat.S_IMODE(info.st_mode) != (0o644 if index >= 2 else 0o640)
-                        or target.read_bytes() != source.read_bytes()):
-                    raise ValueError("Existing installation differs from bundle")
+            self.verify(bundle)
             self.run(["systemctl", "daemon-reload"])
             return
         for unit in UNITS:
@@ -134,7 +140,7 @@ def interrupted(signum, _frame):
 
 
 def main():
-    if os.geteuid() != 0 or len(sys.argv) != 2:
+    if os.geteuid() != 0 or not (len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[1] == "--verify")):
         raise SystemExit("Usage (root): install-local-units.sh BUNDLE | --recover")
     os.umask(0o077)
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -163,7 +169,7 @@ def main():
             transaction.recover()
             print("Local unit recovery complete.")
             return
-        bundle = Path(sys.argv[1]).resolve(strict=True)
+        bundle = Path(sys.argv[-1]).resolve(strict=True)
         if not re.fullmatch(r"/opt/cptr/releases/[a-zA-Z0-9_-]+/bundle", str(bundle)):
             raise ValueError("Bundle must reside under /opt/cptr/releases")
         trusted(bundle)
@@ -171,6 +177,9 @@ def main():
             trusted(entry)
             if not (entry.is_file() or entry.is_dir()):
                 raise ValueError(f"Unsupported bundle entry: {entry}")
+        if sys.argv[1] == "--verify":
+            transaction.verify(bundle)
+            return
         transaction.install(bundle)
         print("Local units installed. Start and enable remain gated.")
 

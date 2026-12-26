@@ -73,7 +73,7 @@ class Units:
         script("install-local-units.sh", m["release"] + "/bundle")
 
     def verify(self, m):
-        raise NotImplementedError("Read-only unit verification not yet qualified")
+        python("local-unit-transaction.py", "--verify", m["release"] + "/bundle")
 
 
 def trusted(path):
