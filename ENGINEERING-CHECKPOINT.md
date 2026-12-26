@@ -278,3 +278,5 @@ Qualified revision 6f764bc76a8b76d116939f00b1f94221fbf163ea. Bootstrap 518703770
 
 ## E1/E2 checkpoint
 Resume-only decision engine with manifest binding, exclusive lock, durable progress and commit, 23 mock-adapter regressions. No privileged wiring yet. Existing lock mapping: provision /var/lib/.cptr-oneclick-provision.lock; local orchestrate.lock and shared state lock; direct entry serialization and bootstrap-before-state lock still unresolved. Global abort not implemented; no compensation of irreversible resources. CI pending. E3–E8 outstanding.
+
+E3/E4 intermediate: added concrete command adapters for toolchain and host, and pinned database resume. Not wired into CLI: database verification currently mutates, bundle/unit boundaries overlap, and global direct-entry lock remains unresolved. Do not activate these adapters until separate read-only verification and lock contracts are implemented. No acceptance claimed.
