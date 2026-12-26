@@ -134,33 +134,43 @@ def validate_lock(fd, path, uid):
         raise ValueError("unsafe toolchain lock")
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+def cli(global_fd, lock_key):
+    action, path, *approved = sys.argv[1:]
+
+    if action == "locked-install":
+        fd = lock(path, 0)
+        import subprocess
+        try:
+            sys.exit(subprocess.call(["/bin/bash", *approved], pass_fds=(global_fd, fd), env={**os.environ, lock_key: str(global_fd), "CPTR_TOOLCHAIN_LOCK_FD": str(fd)}))
+        finally:
+            os.close(fd)
+    elif action == "check-lock":
+        validate_lock(int(approved[0]), path, 0)
+    elif action == "seal":
+        seal(path, approved, 0)
+    elif action == "verify":
+        verify(path, approved, 0)
+    elif action == "recover":
+        recover(path, approved, 0)
+    elif action == "sync":
+        sync_dir(path)
+    elif action == "publish":
+        if len(approved) != 1:
+            raise ValueError("publish requires source and target")
+        publish_noreplace(path, approved[0])
+    else:
+        raise ValueError("unknown action")
+
+
 if __name__ == "__main__":
     try:
         if os.geteuid() != 0:
             raise ValueError("root required")
-        action, path, *approved = sys.argv[1:]
-        if action == "locked-install":
-            fd = lock(path, 0)
-            import subprocess
-            try:
-                sys.exit(subprocess.call(["/bin/bash", *approved], pass_fds=(fd,), env={**os.environ, "CPTR_TOOLCHAIN_LOCK_FD": str(fd)}))
-            finally:
-                os.close(fd)
-        elif action == "check-lock":
-            validate_lock(int(approved[0]), path, 0)
-        elif action == "seal":
-            seal(path, approved, 0)
-        elif action == "verify":
-            verify(path, approved, 0)
-        elif action == "recover":
-            recover(path, approved, 0)
-        elif action == "sync":
-            sync_dir(path)
-        elif action == "publish":
-            if len(approved) != 1:
-                raise ValueError("publish requires source and target")
-            publish_noreplace(path, approved[0])
-        else:
-            raise ValueError("unknown action")
+        import runpy
+        global_lock = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("global-installer-lock.py")))
+        with global_lock["locked"]() as global_fd:
+            cli(global_fd, global_lock["KEY"])
+    except BlockingIOError:
+        sys.exit(75)
     except (OSError, ValueError, RuntimeError):
         sys.exit("Toolchain provenance validation failed")

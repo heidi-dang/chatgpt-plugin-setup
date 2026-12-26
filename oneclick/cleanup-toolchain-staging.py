@@ -62,7 +62,10 @@ if __name__ == "__main__":
         if (os.geteuid() != 0 or len(sys.argv) != 3
                 or pathlib.Path(sys.argv[1]).parent != pathlib.Path("/opt")):
             raise ValueError("root and /opt staging required")
-        cleanup(sys.argv[1], sys.argv[2], 0)
+        import runpy
+        global_lock = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("global-installer-lock.py")))
+        with global_lock["locked"]():
+            cleanup(sys.argv[1], sys.argv[2], 0)
     except (OSError, ValueError) as exc:
         print(f"Toolchain staging cleanup failed: {exc}", file=sys.stderr)
         sys.exit(1)
