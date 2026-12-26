@@ -298,3 +298,5 @@ E4 real backend qualification: added offline verifier integration against pinned
 E2: direct host and local-unit Python CLI now acquire or validate global lock before resource locks; host journal probe passes inherited fd. Exact baseline refs verified; workflow query returned no runs at inspection. No new test execution or acceptance. Database and unified CLI remain outstanding.
 
 E4: cross-build 51872436069 failed both OS on legitimate backend WAL sidecars. Verifier now uses private temporary DB+WAL copy, source metadata checks and integrity check; rejects rollback journal and malformed WAL header. Offline caller contract still required; no live adapter or CLI enabled. Retest pending.
+
+E4: bootstrap 51873933798 passed both OS; cross-build 51873933812 running. Database adapter now invokes explicit initialize-host --verify, retaining global/resource locks and host checks, refusing service-account processes before and after isolated verification. Process checks are not an atomic exclusion of external launches; unified CLI remains unwired pending qualification. No activation.

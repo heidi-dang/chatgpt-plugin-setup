@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Initialize an already provisioned fresh development host. No service activation.
-[[ $# == 1 ]] || { echo 'Usage: initialize-host.sh ROOT_OWNED_RELEASE' >&2; exit 64; }
+[[ $# == 1 || ( $# == 2 && "$2" == --verify ) ]] || { echo 'Usage: initialize-host.sh ROOT_OWNED_RELEASE' >&2; exit 64; }
 [[ "$(id -u)" == 0 ]] || exit 77
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
@@ -44,6 +44,13 @@ config_identity="$(stat -c '%U:%G:%a' /etc/cptr)"
   echo "CPTR configuration directory must be root:cptr mode 0750 (found $config_identity)" >&2
   exit 65
 }
+if [[ "${2:-}" == --verify ]]; then
+  # Refuse any service-account process, not merely active systemd units.
+  if pgrep -u cptr >/dev/null; then exit 73; else [[ $? == 1 ]] || exit 65; fi
+  runuser -u cptr -- /usr/bin/python3 -I "$base/verify-database-identity.py"
+  if pgrep -u cptr >/dev/null; then exit 73; else [[ $? == 1 ]] || exit 65; fi
+  exit 0
+fi
 token=/var/lib/cptr/data/oneclick-bootstrap.env
 python="$release/computer/.venv/bin/python"
 # This pinned command validates both the staged token file and the matching

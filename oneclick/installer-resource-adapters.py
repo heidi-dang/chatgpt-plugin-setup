@@ -57,7 +57,7 @@ class Database:
         script("initialize-host.sh", m["release"])
 
     def verify(self, m):
-        raise NotImplementedError("Read-only database identity verification not yet qualified")
+        script("initialize-host.sh", m["release"], "--verify")
 
 
 class Bundle:
