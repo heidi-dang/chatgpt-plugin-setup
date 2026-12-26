@@ -70,7 +70,7 @@ class Tests(unittest.TestCase):
             c.execute("UPDATE control_api_keys SET scopes=?", (json.dumps(dict.fromkeys(["workspace:read", "task:read", "coding:read", "git:read"])),))
         self.check(False)
 
-    def test_crashed_writer_committed_wal_is_authoritative(self):
+    def crashed_writer_wal(self):
         code = """import os, sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
 c.execute("PRAGMA journal_mode=WAL")
@@ -83,12 +83,68 @@ os._exit(19)
         self.assertEqual(result.returncode, 19)
         wal = self.root / "app.db-wal"
         self.assertGreater(wal.stat().st_size, 32)
+        return wal
+
+    def test_crashed_writer_committed_wal_is_authoritative(self):
+        self.crashed_writer_wal()
         # Main-file identity alone would pass. The committed WAL must cause
         # rejection without checkpointing, deleting or modifying source files.
         before = {p.name:p.read_bytes() for p in self.root.iterdir()}
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             verify(self.root)
         self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+
+    def test_corrupt_wal_header_cannot_fall_back_to_main_file(self):
+        wal = self.crashed_writer_wal()
+        raw = bytearray(wal.read_bytes())
+        raw[24] ^= 1
+        wal.write_bytes(raw)
+        before = {p.name:p.read_bytes() for p in self.root.iterdir()}
+        with self.assertRaisesRegex(ValueError, "header checksum"):
+            verify(self.root)
+        self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+
+    def test_corrupt_wal_frame_cannot_fall_back_to_main_file(self):
+        wal = self.crashed_writer_wal()
+        raw = bytearray(wal.read_bytes())
+        raw[32 + 24] ^= 1
+        wal.write_bytes(raw)
+        before = {p.name:p.read_bytes() for p in self.root.iterdir()}
+        with self.assertRaisesRegex(ValueError, "frame checksum"):
+            verify(self.root)
+        self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+
+    def test_corrupt_first_wal_frame_salt_refused(self):
+        wal = self.crashed_writer_wal()
+        raw = bytearray(wal.read_bytes())
+        raw[32 + 12] ^= 1
+        wal.write_bytes(raw)
+        before = {p.name:p.read_bytes() for p in self.root.iterdir()}
+        with self.assertRaisesRegex(ValueError, "frame salt"):
+            verify(self.root)
+        self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+
+    def test_valid_wal_reset_with_stale_generation_tail(self):
+        code = """import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("PRAGMA journal_mode=WAL")
+c.execute("PRAGMA wal_autocheckpoint=0")
+c.execute("CREATE TABLE filler(data)")
+c.executemany("INSERT INTO filler VALUES (?)", [(b'x'*4096,)]*32)
+c.commit()
+assert c.execute("PRAGMA wal_checkpoint(RESTART)").fetchone()[0] == 0
+c.execute("UPDATE filler SET data=? WHERE rowid=1", (b'y'*4096,))
+c.commit()
+os._exit(19)
+"""
+        result = subprocess.run([sys.executable, "-c", code, str(self.db)], timeout=10)
+        self.assertEqual(result.returncode, 19)
+        raw = (self.root / "app.db-wal").read_bytes()
+        page_size = int.from_bytes(raw[8:12], "big")
+        salts = [raw[i+8:i+16] for i in range(32, len(raw), 24+page_size)]
+        self.assertIn(raw[16:24], salts)
+        self.assertTrue(any(salt != raw[16:24] for salt in salts))
+        self.check(True)
 
     def test_verifier_holds_lock_while_copying(self):
         import shutil

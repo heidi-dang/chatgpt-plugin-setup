@@ -9,10 +9,67 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import struct
 import tempfile
 import shutil
 
 SCOPES = {"workspace:read", "task:read", "coding:read", "git:read"}
+
+
+def wal_checksum(data, order, seed=(0, 0)):
+    first, second = seed
+    for a, b in struct.iter_unpack(order + "II", data):
+        first = (first + a + second) & 0xffffffff
+        second = (second + b + first) & 0xffffffff
+    return first, second
+
+
+def validate_wal(path):
+    """Fail closed on corruption SQLite could otherwise treat as an empty tail.
+
+    Frames from a previous checkpoint generation may remain after a WAL reset;
+    their salts differ and SQLite ignores them. Reject malformed current-
+    generation frames and incomplete tails rather than claim uncertain identity.
+    """
+    with path.open("rb") as stream:
+        header = stream.read(32)
+        if not header:  # SQLite may leave an empty WAL after checkpoint.
+            return
+        if len(header) != 32:
+            raise ValueError("Invalid WAL header")
+        magic, version, page_size = struct.unpack(">III", header[:12])
+        if (magic not in (0x377f0682, 0x377f0683) or version != 3007000
+                or not 512 <= page_size <= 65536 or page_size & (page_size - 1)):
+            raise ValueError("Invalid WAL header")
+        order = "<" if magic == 0x377f0682 else ">"
+        checksum = wal_checksum(header[:24], order)
+        if checksum != struct.unpack(">II", header[24:]):
+            raise ValueError("Invalid WAL header checksum")
+        salt = header[16:24]
+        stale = False
+        current = False
+        while True:
+            frame = stream.read(24)
+            if not frame:
+                break
+            page = stream.read(page_size)
+            if len(frame) != 24 or len(page) != page_size:
+                raise ValueError("Incomplete WAL frame")
+            if frame[8:16] != salt:
+                # A stale tail from a reset has an older checkpoint salt.
+                # Same generation with a different second salt is corruption;
+                # an all-stale nonempty WAL is also ambiguous, refuse it.
+                if not current or frame[8:12] == salt[:4]:
+                    raise ValueError("Invalid WAL frame salt")
+                stale = True
+                continue
+            if stale or struct.unpack(">I", frame[:4])[0] == 0:
+                raise ValueError("Invalid WAL frame generation")
+            current = True
+            checksum = wal_checksum(frame[:8], order, checksum)
+            checksum = wal_checksum(page, order, checksum)
+            if checksum != struct.unpack(">II", frame[16:24]):
+                raise ValueError("Invalid WAL frame checksum")
 
 
 def verify(root):
@@ -67,11 +124,14 @@ def verify_locked(root, db, token, source):
             shutil.copyfileobj(source, dest)
         wal = Path(str(db) + "-wal")
         if wal.name in before:
-            with wal.open("rb") as stream:
-                header = stream.read(32)
-            if header and (len(header) != 32 or header[:4] not in (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83")):
-                raise ValueError("Invalid WAL header")
-            shutil.copyfile(wal, Path(str(copy) + "-wal"))
+            copied_wal = Path(str(copy) + "-wal")
+            with os.fdopen(os.open(wal, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if before[wal.name][:2] != (info.st_dev, info.st_ino) or not stat.S_ISREG(info.st_mode):
+                    raise ValueError("WAL changed before verification")
+                with copied_wal.open("wb") as dest:
+                    shutil.copyfileobj(stream, dest)
+            validate_wal(copied_wal)
         if fingerprint() != before:
             raise ValueError("Database changed during verification")
         with contextlib.closing(sqlite3.connect(copy.absolute().as_uri() + "?mode=ro", uri=True)) as conn:
