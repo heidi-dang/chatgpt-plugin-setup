@@ -286,3 +286,5 @@ E2 intermediate: global lock primitive at /var/lib/.cptr-installer.lock, validat
 E2 integration: seven privileged shell entry points now re-exec under global lock with PID guard and inherited descriptor validation; adapter command passes inherited fd. Existing resource locks unchanged. Python direct entry and install-toolchain/qualification paths still require audit. Unified CLI and read-only resource verification not yet exposed. CI pending.
 
 E2 remediation: exact-SHA bootstrap 51871836699 failed both OS because isolated bootstrap fixture omitted new lock dependency. Copy actual helper, retain assertions. Extend global guard to standalone toolchain and qualification shell entries. Retest pending; direct Python paths and unified CLI remain open.
+
+E5 intermediate: split bundle preparation and validation from unit publication, preserving default local installer behavior. Database and unit verify now explicitly refuse rather than mutate. Bundle verification uses temporary token fixture and existing validator; not strictly side-effect free. Unified CLI remains disabled. Baseline bootstrap one job passed, other running; cross-build pending. No acceptance.

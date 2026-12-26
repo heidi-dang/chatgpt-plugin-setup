@@ -57,21 +57,23 @@ class Database:
         script("initialize-host.sh", m["release"])
 
     def verify(self, m):
-        # Existing pinned bootstrap is an idempotent resume operation, not a read-only probe.
-        self.apply(m)
+        raise NotImplementedError("Read-only database identity verification not yet qualified")
 
 
 class Bundle:
     def apply(self, m):
-        # Existing local installer validates or prepares the bundle and publishes units.
-        script("install-development-local.sh", m["release"])
+        script("install-development-local.sh", m["release"], "--bundle-only")
 
     def verify(self, m):
-        self.apply(m)
+        script("install-development-local.sh", m["release"], "--verify-bundle")
 
 
-class Units(Bundle):
-    pass
+class Units:
+    def apply(self, m):
+        script("install-local-units.sh", m["release"] + "/bundle")
+
+    def verify(self, m):
+        raise NotImplementedError("Read-only unit verification not yet qualified")
 
 
 def trusted(path):

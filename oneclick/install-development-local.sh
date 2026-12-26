@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Development-only orchestration for an already built, root-sealed final-path release.
-[[ $# == 1 && "$(id -u)" == 0 ]] || exit 77
+[[ "$(id -u)" == 0 ]] || exit 77
+[[ $# == 1 || ( $# == 2 && ( "$2" == --bundle-only || "$2" == --verify-bundle ) ) ]] || exit 64
+mode="${2:-}"
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${CPTR_INSTALLER_ENTRY_PID:-}" != "$$" ]]; then
   exec /usr/bin/python3 -I "$base/global-installer-lock.py" entry "$base/install-development-local.sh" "$@"
@@ -20,7 +22,9 @@ umask 077
 exec 8>>/var/lib/cptr-oneclick/orchestrate.lock
 flock -n 8 || exit 75
 [[ ! -L "$release/bundle" ]] || exit 65
-bash "$base/initialize-host.sh" "$release"
+if [[ -z "$mode" ]]; then
+  bash "$base/initialize-host.sh" "$release"
+fi
 tmp="$(mktemp -d /var/lib/cptr-oneclick/token.XXXXXXXX)"
 trap 'rm -rf -- "$tmp"' EXIT
 # Read as the service account, never follow a service-owned path as root.
@@ -34,7 +38,9 @@ sys.stdout.buffer.write(data)' /var/lib/cptr/data/oneclick-bootstrap.env > "$tmp
 if [[ -e "$release/bundle" || -L "$release/bundle" ]]; then
   python3 -I "$base/validate-resume-bundle.py" "$release" "$tmp/token"
 else
+  [[ "$mode" != --verify-bundle ]] || exit 66
   bash "$base/prepare.sh" "$release" "$tmp/token" "$release/bundle" --root-local-qualification
 fi
+if [[ -n "$mode" ]]; then exit 0; fi
 bash "$base/install-local-units.sh" "$release/bundle"
 echo 'Local installation prepared; activation and production qualification remain gated.'
