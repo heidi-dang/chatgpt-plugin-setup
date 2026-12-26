@@ -1004,4 +1004,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if os.geteuid() != 0:
+        raise SystemExit(77)
+    import runpy
+    global_lock = runpy.run_path(str(Path(__file__).resolve().with_name("global-installer-lock.py")))
+    with global_lock["locked"]():
+        main()

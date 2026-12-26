@@ -294,3 +294,5 @@ E5 verification: extracted installed-file comparison, explicit --verify rejects 
 E4: pinned backend migration 0016 and db.py inspected. Added offline identity verifier and six synthetic preservation regressions. Immutable SQLite requires proven quiescence; refuses sidecars, not wired into privileged adapter until quiescence and real pinned backend integration are qualified. No acceptance. Baseline CI running.
 
 E4 real backend qualification: added offline verifier integration against pinned backend in disposable data directory, checking file bytes before/after; workflow copies actual verifier alongside fixture. Baseline bootstrap 51872255651 passed both jobs; cross-build pending. Live adapter remains disabled until quiescence contract is established. New test pending CI.
+
+E2: direct host and local-unit Python CLI now acquire or validate global lock before resource locks; host journal probe passes inherited fd. Exact baseline refs verified; workflow query returned no runs at inspection. No new test execution or acceptance. Database and unified CLI remain outstanding.

@@ -46,7 +46,7 @@ class Host:
         python("host-provision-transaction.py", "--verify")
 
     def apply(self, m):
-        result = subprocess.run(["/usr/bin/python3", "-I", str(BASE / "host-provision-transaction.py"), "--has-journal"])
+        result = subprocess.run(["/usr/bin/python3", "-I", str(BASE / "host-provision-transaction.py"), "--has-journal"], pass_fds=inherited_fds())
         if result.returncode not in (0, 1):
             raise subprocess.CalledProcessError(result.returncode, result.args)
         script("provision-host.sh", "--resume-host-provisioning" if result.returncode == 0 else "--fresh-development-host")
