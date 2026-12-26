@@ -296,3 +296,5 @@ E4: pinned backend migration 0016 and db.py inspected. Added offline identity ve
 E4 real backend qualification: added offline verifier integration against pinned backend in disposable data directory, checking file bytes before/after; workflow copies actual verifier alongside fixture. Baseline bootstrap 51872255651 passed both jobs; cross-build pending. Live adapter remains disabled until quiescence contract is established. New test pending CI.
 
 E2: direct host and local-unit Python CLI now acquire or validate global lock before resource locks; host journal probe passes inherited fd. Exact baseline refs verified; workflow query returned no runs at inspection. No new test execution or acceptance. Database and unified CLI remain outstanding.
+
+E4: cross-build 51872436069 failed both OS on legitimate backend WAL sidecars. Verifier now uses private temporary DB+WAL copy, source metadata checks and integrity check; rejects rollback journal and malformed WAL header. Offline caller contract still required; no live adapter or CLI enabled. Retest pending.

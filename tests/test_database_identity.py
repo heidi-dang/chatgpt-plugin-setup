@@ -42,7 +42,11 @@ class Tests(unittest.TestCase):
         self.db.unlink()
         self.check(False)
 
-    def test_wal_refused(self):
+    def test_rollback_journal_refused(self):
+        (self.root / "app.db-journal").write_bytes(b"pending")
+        self.check(False)
+
+    def test_invalid_wal_refused(self):
         (self.root / "app.db-wal").write_bytes(b"pending")
         self.check(False)
 
