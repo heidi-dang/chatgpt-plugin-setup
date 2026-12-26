@@ -2,7 +2,7 @@
 set -euo pipefail
 # Initial bootstrap: intentionally refuses deployment until release qualification.
 if [[ "${1:-}" == --help ]]; then
-  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --resume-host-provisioning resumes the recorded host transaction; --install-development-local RELEASE prepares inactive local installation; --qualify-local tests installed local services; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units.'
+  echo 'CPTR OneClick development bootstrap: --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --resume-host-provisioning resumes the recorded host transaction; --install-development-local RELEASE prepares inactive local installation; --qualify-local tests installed local services; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units; --development-installer MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 runs the development-only transaction (fresh/resume/status/verify).'
   exit 0
 fi
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +38,12 @@ fi
 if [[ "${1:-}" == --install-development-local ]]; then
   shift
   exec bash "$base/oneclick/install-development-local.sh" "$@"
+fi
+if [[ "${1:-}" == --development-installer ]]; then
+  [[ $# == 6 ]] || { echo 'Usage: --development-installer fresh|resume|status|verify RELEASE NODE_VERSION NODE_SHA256 UV_SHA256' >&2; exit 64; }
+  case "$2" in fresh|resume|status|verify) ;; *) exit 64 ;; esac
+  shift
+  exec /usr/bin/python3 -I "$base/oneclick/installer-resource-adapters.py" "$@"
 fi
 if [[ "${1:-}" == --qualify-local && $# == 1 ]]; then
   exec bash "$base/oneclick/qualify-local.sh" --qualify-local

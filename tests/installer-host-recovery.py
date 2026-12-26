@@ -24,7 +24,7 @@ module["main"]()
 
 
 def run_cli(cli, mode, args):
-    return subprocess.run([sys.executable, "-I", cli, mode, *args],
+    return subprocess.run(["/bin/bash", cli, "--development-installer", mode, *args],
                           capture_output=True, text=True, timeout=300)
 
 
@@ -49,7 +49,8 @@ def main():
     assert not journal.exists() and not journal.is_symlink()
     read_fd, write_fd = os.pipe()
     try:
-        with subprocess.Popen([sys.executable, "-I", "-c", CHILD, cli, str(write_fd), *args],
+        adapter = str(Path(cli).parent / "oneclick" / "installer-resource-adapters.py")
+        with subprocess.Popen([sys.executable, "-I", "-c", CHILD, adapter, str(write_fd), *args],
                               pass_fds=(write_fd,)) as child:
             os.close(write_fd)
             write_fd = None

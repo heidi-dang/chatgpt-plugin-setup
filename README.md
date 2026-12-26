@@ -20,6 +20,20 @@ For a concise copy/paste instruction to ChatGPT/CPTR, see [FRESH_VM_PROMPT.md](F
 8. Run public-edge, authenticated MCP contract, and ChatGPT device smoke tests; pin the verified SHA tuple.
 9. Back up persistent application data and encryption secrets outside Git; record rollback SHA and restore procedure.
 
+### Development-only transactional installer (feature branch)
+
+This command is for an already provisioned, disposable development host and a staged, root-owned release under `/opt/cptr/releases/NAME`. Use a trusted, root-controlled installer checkout and independently approved Node/UV archive SHA256 values. It does not provision an arbitrary existing server, enable boot services, start a tunnel, or authorize production deployment.
+
+```bash
+sudo bash install.sh --development-installer status "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+sudo bash install.sh --development-installer fresh "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+# After interruption, explicitly resume using the original release and digests:
+sudo bash install.sh --development-installer resume "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+sudo bash install.sh --development-installer verify "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+```
+
+`fresh` rejects an existing decision; `resume` continues the recorded transaction without rotating the bootstrap credential; `status` reports the journal phase; `verify` requires a committed decision, matching pinned release tuple/content, and offline database identity. All commands serialize through the global installer lock; status and verification may create lock files but must not perform resource installation. Stop development services before invoking database verification; an active CPTR account process or uncertain/damaged SQLite WAL is refused. Do not delete or edit journals to force recovery. Local service qualification is a separate, disposable-host-only operation; production remains separately gated.
+
 ## 1. What the three repositories do
 
 | Repository | Responsibility | Source |

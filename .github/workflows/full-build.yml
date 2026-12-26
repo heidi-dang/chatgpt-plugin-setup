@@ -67,31 +67,31 @@ jobs:
           node_version="$(node -p 'process.versions.node')"
           sudo python3 -I oneclick/toolchain-provenance.py seal /opt/cptr-toolchain "$node_digest" "$uv_digest"
           cli_dir="$(mktemp -d /tmp/cptr-installer-cli.XXXXXXXX)"
-          sudo cp -a oneclick "$cli_dir/"
+          sudo cp -a oneclick install.sh "$cli_dir/"
           sudo chown -R root:root "$cli_dir"
           sudo chmod -R go-w "$cli_dir"
           # Regression: the private root source stays inaccessible to cptr.
           sudo chmod 0700 "$cli_dir"
           if sudo runuser -u cptr -- test -r "$cli_dir/oneclick/verify-database-identity.py"; then exit 1; fi
-          cli="$cli_dir/oneclick/installer-resource-adapters.py"
+          cli="$cli_dir/install.sh"
           args=("$release" "$node_version" "$node_digest" "$uv_digest")
-          test "$(sudo python3 -I "$cli" status "${args[@]}")" = none
+          test "$(sudo bash "$cli" --development-installer status "${args[@]}")" = none
           # Independent process holds the same global lock; status must fail
           # without publishing a journal. Synchronize with a pipe, not sleeps.
           sudo python3 -I - "$cli" "${args[@]}" <<'PY'
           import pathlib, select, subprocess, sys
           cli, *args = sys.argv[1:]
-          helper = str(pathlib.Path(cli).with_name("global-installer-lock.py"))
+          helper = str(pathlib.Path(cli).parent / "oneclick" / "global-installer-lock.py")
           child_code = "import sys; print('ready', flush=True); sys.stdin.read()"
           with subprocess.Popen([sys.executable, "-I", helper, "run", sys.executable, "-c", child_code],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
               try:
                   assert select.select([child.stdout], [], [], 15)[0]
                   assert child.stdout.readline().strip() == "ready"
-                  result = subprocess.run([sys.executable, "-I", cli, "status", *args], capture_output=True, text=True, timeout=15)
+                  result = subprocess.run(["/bin/bash", cli, "--development-installer", "status", *args], capture_output=True, text=True, timeout=15)
                   assert result.returncode != 0, result.stdout
                   assert not pathlib.Path("/var/lib/cptr-oneclick/installer.json").exists()
-                  provenance = str(pathlib.Path(cli).with_name("toolchain-provenance.py"))
+                  provenance = str(pathlib.Path(cli).parent / "oneclick" / "toolchain-provenance.py")
                   for action in ("verify", "recover"):
                       direct = subprocess.run([sys.executable, "-I", provenance, action, "/opt/cptr-toolchain", *args[-2:]], timeout=15)
                       assert direct.returncode == 75, (action, direct.returncode)
@@ -104,17 +104,17 @@ jobs:
           if [[ "${{ matrix.os }}" == ubuntu-24.04 ]]; then
             sudo env GITHUB_ACTIONS=true python3 -I tests/installer-host-recovery.py "$cli" "${args[@]}"
           else
-            sudo python3 -I "$cli" fresh "${args[@]}"
+            sudo bash "$cli" --development-installer fresh "${args[@]}"
           fi
-          test "$(sudo python3 -I "$cli" status "${args[@]}")" = committed
-          sudo python3 -I "$cli" resume "${args[@]}"
-          sudo python3 -I "$cli" verify "${args[@]}"
+          test "$(sudo bash "$cli" --development-installer status "${args[@]}")" = committed
+          sudo bash "$cli" --development-installer resume "${args[@]}"
+          sudo bash "$cli" --development-installer verify "${args[@]}"
           # Mutate only a disposable fixture, not the built payload; verify
           # that release-integrity mismatch refuses and does not rewrite state.
           sudo test ! -e "$release/.integrity-test"
           sudo install -o root -g root -m 0644 /dev/null "$release/.integrity-test"
           journal_before="$(sudo sha256sum /var/lib/cptr-oneclick/installer.json)"
-          if sudo python3 -I "$cli" verify "${args[@]}"; then exit 1; fi
+          if sudo bash "$cli" --development-installer verify "${args[@]}"; then exit 1; fi
           test "$(sudo sha256sum /var/lib/cptr-oneclick/installer.json)" = "$journal_before"
           sudo rm -- "$release/.integrity-test"
           # A non-systemd CPTR account process must also block verification.
@@ -127,16 +127,16 @@ jobs:
               try:
                   assert select.select([child.stdout], [], [], 15)[0]
                   assert child.stdout.readline().strip() == "ready"
-                  result = subprocess.run([sys.executable, "-I", cli, "verify", *args], capture_output=True, text=True, timeout=120)
+                  result = subprocess.run(["/bin/bash", cli, "--development-installer", "verify", *args], capture_output=True, text=True, timeout=120)
                   assert result.returncode != 0, result.stdout
                   assert "exit status 73" in result.stderr, result.stderr
               finally:
                   child.stdin.close()
                   assert child.wait(timeout=15) == 0
           PY
-          sudo python3 -I "$cli" verify "${args[@]}"
-          if sudo python3 -I "$cli" fresh "${args[@]}"; then exit 1; fi
-          if sudo python3 -I "$cli" verify "$release" "$node_version" "$(printf '%064d' 0)" "$uv_digest"; then exit 1; fi
+          sudo bash "$cli" --development-installer verify "${args[@]}"
+          if sudo bash "$cli" --development-installer fresh "${args[@]}"; then exit 1; fi
+          if sudo bash "$cli" --development-installer verify "$release" "$node_version" "$(printf '%064d' 0)" "$uv_digest"; then exit 1; fi
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
