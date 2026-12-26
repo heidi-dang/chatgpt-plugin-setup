@@ -10,6 +10,7 @@ import runpy
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "oneclick/verify-database-identity.py"))["verify"]
 
@@ -88,6 +89,21 @@ os._exit(19)
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             verify(self.root)
         self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+
+    def test_verifier_holds_lock_while_copying(self):
+        import shutil
+        original = shutil.copyfileobj
+        attempted = []
+        def try_writer(source, dest, *args, **kwargs):
+            code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1],timeout=0); c.execute('BEGIN IMMEDIATE'); c.execute('UPDATE users SET role=\"admin\"'); c.commit()"
+            result = subprocess.run([sys.executable, "-c", code, str(self.db)], capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("database is locked", result.stderr)
+            attempted.append(True)
+            return original(source, dest, *args, **kwargs)
+        with patch.object(shutil, "copyfileobj", side_effect=try_writer):
+            self.check(True)
+        self.assertEqual(attempted, [True])
 
     def test_active_sqlite_transaction_refused(self):
         for mode in ("delete", "wal"):

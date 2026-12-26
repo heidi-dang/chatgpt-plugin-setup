@@ -121,6 +121,25 @@ class ArtifactTests(unittest.TestCase):
         self.payload.write_text("changed")
         self.assertNotEqual(self.hash(), before)
 
+    def test_symlink_spelling_is_bound_even_if_target_is_same(self):
+        link = self.release / "link"
+        link.symlink_to("payload")
+        before = self.hash()
+        link.unlink()
+        link.symlink_to("./payload")
+        self.assertEqual(link.resolve(), self.payload)
+        self.assertNotEqual(before, self.hash())
+
+    def test_nested_symlink_to_excluded_lock_refused(self):
+        lock = self.release / ".prepare.lock"
+        lock.touch(mode=0o600)
+        nested = self.release / "nested"
+        nested.mkdir()
+        (nested / "second").symlink_to("../.prepare.lock")
+        (self.release / "first").symlink_to("nested/second")
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            self.hash()
+
     def test_external_absolute_symlink_refused(self):
         external = self.parent / "other"
         external.write_text("foreign")
