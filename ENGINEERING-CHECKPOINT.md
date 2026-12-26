@@ -306,3 +306,23 @@ E6: development-only Python CLI fresh/resume/status/verify for already provision
 E7: baseline bootstrap 51874116712 passed both jobs; cross-build 51874116755 running. Added disposable CI unified CLI status/fresh/resume/verify, duplicate fresh and digest mismatch refusal, plus two core tuple regressions. Runner Node fixture provenance is not real acquisition qualification. New gates pending; full artifact binding and atomic quiescence outstanding.
 
 E7: bind staged release content digest to journal, excluding generated bundle verified separately. Symlink text is bound, not external target bytes; no signed provenance claim. Added artifact mismatch preservation regression. Baseline CI 51874240413/51874240429 still running. Atomic database quiescence and real process interruption qualification outstanding.
+
+
+## Batch E remediation — private source, SQLite lock and artifact boundaries
+Baseline df9c1d557cb5b549f4a88014ed46a12c1c3358d7 (tree 00d7bf3bfb2e978f01ac043cfdd3239b66f5d700). Exact push bootstrap 51874346186 successful; cross-build 51874346121 failed on both jobs 160378710389 (24.04) and 160378710610 (22.04). Both logs showed six real pinned backend bootstrap tests OK, genuine SQLite backup/restore round trip, then E6 CLI fresh failed with permission error opening verifier under mode-0700 root staging directory. Fix: root opens trusted verifier source, feeds it to isolated service-account interpreter on stdin; CI deliberately retains private source. No production activation.
+Artifact binding rejects external/dangling symlinks, links into excluded generated bundle/lock, external hardlinks, and traversal errors; UV copy mode avoids cache hardlinks. Validated empty root-owned preparation lock is excluded alongside separately validated bundle because normal successful preparation creates it. Database verification holds a nonblocking exclusive SQLite Unix-VFS byte-range lock on source db while copying DB+WAL and verifying private copy; checks source fingerprint again after query, validates exact scopes list, rejects rollback journal. Host init/verify require inactive service states and absence of CPTR account processes before/after. Advisory lock protects conventional separate-process SQLite access, not hostile root, same-process connections, noncooperating VFS, or arbitrary raw writes; bootstrap mutation uses pinned backend's own SQLite transaction and service checks. Staged artifact trust is root-controlled, not signed provenance; abrupt interruption inside bundle preparation may leave a temp directory requiring explicit inspection. No physical power-loss proof.
+Local partial checkout from exact tree on Debian 13, Python 3.12.16, unprivileged: new tests against baseline yielded 6 artifact failures and 3 SQLite failure scenarios (DELETE/WAL contention and scope mapping). Corrected three test modules: 51 unittest tests OK, including 18 SIGKILL boundary subtests with file-backed fixture adapters, cross-process contention/lock release, committed crash WAL authority, and preservation checks. Existing database test connections explicitly closed. Shell syntax and extracted CI script syntax pass. Full project runner not executed locally (partial checkout; no sudo, no Ubuntu/systemd host); actual disposable-host integration is delegated to unchanged Ubuntu matrix via committed CI, now with private-source, global contention, artifact mismatch and non-systemd CPTR-process rejection assertions. Exact new-SHA CI pending; all ten acceptance gates remain subject to qualification. No merge, production deployment or model setting change. Main verified b31cb744e6604596ecc48a353b5de3bd1ee18de6.
+Changed-file SHA256 fingerprint before commit (local exact contents):
+\n```
+24734701ed2cb3158aa7d380707d81db4804ac78deed09f8977cdcc84063365c  .github/workflows/full-build.yml
+7b05a686dba7926ee546e01559835fd11af8b9f7ea09eb8408c6e0723e8fb09b  oneclick/build-release.sh
+f924db0e5dd88352893cc54057f964fcb22d057841663cc4e56fccc17c2aff84  oneclick/initialize-host.sh
+db647828a035fd5d811d10af5859889409606997713164f2d5ab6f15c98b04a8  oneclick/installer-resource-adapters.py
+cdce787d9aceed57b322da442f7edf55d7a36477a6d1e7ebb6b5ebb35d2ba079  oneclick/verify-database-identity.py
+474165ecb2952255d9809267a960290bb312e67e2a849afced1b890b1df49b61  tests/test_installer_coordinator.py
+fbf47001de5e79ebca5ca57f5005aad91556c0da280827126643032bbd0ba74a  tests/test_database_identity.py
+3d879fbf9874dafc63f37cf3b9057050ac799e48a915d406e778fc22d2239359  tests/test_global_installer_lock.py
+Python 3.12.16
+GNU bash, version 5.2.37(1)-release (x86_64-pc-linux-gnu)
+```
+

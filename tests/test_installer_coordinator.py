@@ -1,4 +1,9 @@
 import importlib.util
+import os
+import runpy
+import select
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -96,5 +101,121 @@ def add(point):
 for point in ["intent", "commit", "committed"] + [prefix + ":" + name for name in mod.STEPS for prefix in ("before", "after", "recorded")]:
     add(point)
 
+class ArtifactTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.parent = Path(tmp.name)
+        self.release = self.parent / "release"
+        self.release.mkdir()
+        self.payload = self.release / "payload"
+        self.payload.write_text("original")
+        self.digest = runpy.run_path(str(Path(__file__).resolve().parents[1] / "oneclick/installer-resource-adapters.py"))["artifact_digest"]
+
+    def hash(self):
+        return self.digest(self.release, os.getuid())
+
+    def test_internal_symlink_binds_target_content(self):
+        (self.release / "link").symlink_to("payload")
+        before = self.hash()
+        self.payload.write_text("changed")
+        self.assertNotEqual(self.hash(), before)
+
+    def test_external_absolute_symlink_refused(self):
+        external = self.parent / "other"
+        external.write_text("foreign")
+        (self.release / "link").symlink_to(external)
+        with self.assertRaisesRegex(ValueError, "External"):
+            self.hash()
+
+    def test_external_relative_symlink_refused(self):
+        (self.release / "link").symlink_to("../outside")
+        with self.assertRaisesRegex(ValueError, "External"):
+            self.hash()
+
+    def test_external_hardlink_refused(self):
+        os.link(self.payload, self.parent / "outside")
+        with self.assertRaisesRegex(ValueError, "external hardlink"):
+            self.hash()
+
+    def test_internal_hardlink_allowed(self):
+        os.link(self.payload, self.release / "second")
+        self.assertEqual(len(self.hash()), 64)
+
+    def test_generated_lock_and_bundle_do_not_change_binding(self):
+        before = self.hash()
+        (self.release / "bundle").mkdir()
+        (self.release / "bundle" / "generated").write_text("fixture")
+        (self.release / ".prepare.lock").touch(mode=0o600)
+        self.assertEqual(self.hash(), before)
+        (self.release / ".prepare.lock").write_text("unexpected")
+        with self.assertRaisesRegex(ValueError, "prepare lock"):
+            self.hash()
+
+    def test_link_to_excluded_bundle_refused(self):
+        (self.release / "bundle").mkdir()
+        (self.release / "bundle" / "generated").write_text("fixture")
+        (self.release / "link").symlink_to("bundle/generated")
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            self.hash()
+
+    def test_excluded_bundle_symlink_refused(self):
+        (self.release / "bundle").symlink_to(self.parent, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "excluded bundle"):
+            self.hash()
+
+
+class ProcessDeathTests(unittest.TestCase):
+    def test_cross_process_recovery(self):
+        # A real SIGKILL at each durable boundary, with file-backed adapters.
+        # The parent waits for an explicit readiness marker, not a sleep.
+        path = Path(mod.__file__)
+        code = """
+import os, pathlib, runpy, sys
+m = runpy.run_path(sys.argv[1])
+root = pathlib.Path(sys.argv[2])
+manifest = dict(release="/opt/cptr/releases/test", node="22.1.0", node_digest="a"*64, uv_digest="b"*64)
+class A:
+    def __init__(self, name): self.path = root / name
+    def apply(self, manifest):
+        with self.path.open("wb") as out:
+            out.write(b"resource")
+            out.flush()
+            os.fsync(out.fileno())
+        m["sync"](root)
+    def verify(self, manifest):
+        assert self.path.read_bytes() == b"resource"
+def fault(point):
+    if point == sys.argv[4]:
+        print("ready", flush=True)
+        sys.stdin.read()
+adapters = {name: A(name) for name in m["STEPS"]}
+print(m["Installer"](root, manifest, adapters, fault).run(sys.argv[3]))
+"""
+        for point in ["intent", "commit", "committed"] + [prefix + ":" + name for name in mod.STEPS for prefix in ("before", "after", "recorded")]:
+            with self.subTest(point=point), tempfile.TemporaryDirectory() as tmp:
+                base = [sys.executable, "-c", code, str(path), tmp]
+                with subprocess.Popen(base + ["fresh", point], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+                    try:
+                        self.assertTrue(select.select([child.stdout], [], [], 10)[0])
+                        self.assertEqual(child.stdout.readline().strip(), "ready")
+                        blocked = subprocess.run(base + ["status", ""], capture_output=True, text=True, timeout=10)
+                        self.assertNotEqual(blocked.returncode, 0)
+                        self.assertIn("BlockingIOError", blocked.stderr)
+                    finally:
+                        child.kill()
+                        child.wait(timeout=10)
+                    self.assertEqual(child.returncode, -9)
+                journal = Path(tmp) / "installer.json"
+                self.assertTrue(journal.is_file())
+                for mode in ("resume", "verify"):
+                    result = subprocess.run(base + [mode, ""], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), "committed")
+                for name in mod.STEPS:
+                    self.assertEqual((Path(tmp) / name).read_bytes(), b"resource")
+
+
 if __name__ == "__main__":
     unittest.main()
+

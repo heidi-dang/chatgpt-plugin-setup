@@ -1,4 +1,8 @@
+import contextlib
 import hashlib
+import select
+import subprocess
+import sys
 import json
 import os
 from pathlib import Path
@@ -18,7 +22,7 @@ class Tests(unittest.TestCase):
         self.token.write_text("CPTR_API_TOKEN=" + "A"*64 + "\n")
         self.token.chmod(0o600)
         self.db = self.root / "app.db"
-        with sqlite3.connect(self.db) as c:
+        with contextlib.closing(sqlite3.connect(self.db)) as c, c:
             c.executescript("CREATE TABLE alembic_version(version_num); INSERT INTO alembic_version VALUES ('0046'); CREATE TABLE users(id,role); INSERT INTO users VALUES ('u','user'); CREATE TABLE auths(user_id,username); INSERT INTO auths VALUES ('u','cptr-oneclick'); CREATE TABLE control_api_keys(user_id,name,key_hash,scopes);")
             c.execute("INSERT INTO control_api_keys VALUES (?,?,?,?)", ("u","oneclick-readonly",hashlib.sha256(b"A"*64).hexdigest(),json.dumps(["workspace:read","task:read","coding:read","git:read"])))
 
@@ -51,14 +55,57 @@ class Tests(unittest.TestCase):
         self.check(False)
 
     def test_admin_refused(self):
-        with sqlite3.connect(self.db) as c:
+        with contextlib.closing(sqlite3.connect(self.db)) as c, c:
             c.execute("UPDATE users SET role='admin'")
         self.check(False)
 
     def test_scope_mismatch(self):
-        with sqlite3.connect(self.db) as c:
+        with contextlib.closing(sqlite3.connect(self.db)) as c, c:
             c.execute("UPDATE control_api_keys SET scopes='[]'")
         self.check(False)
 
+    def test_scope_mapping_refused(self):
+        with contextlib.closing(sqlite3.connect(self.db)) as c, c:
+            c.execute("UPDATE control_api_keys SET scopes=?", (json.dumps(dict.fromkeys(["workspace:read", "task:read", "coding:read", "git:read"])),))
+        self.check(False)
+
+    def test_crashed_writer_committed_wal_is_authoritative(self):
+        code = """import os, sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("PRAGMA journal_mode=WAL")
+c.execute("PRAGMA wal_autocheckpoint=0")
+c.execute("UPDATE users SET role='admin'")
+c.commit()
+os._exit(19)
+"""
+        result = subprocess.run([sys.executable, "-c", code, str(self.db)], timeout=10)
+        self.assertEqual(result.returncode, 19)
+        wal = self.root / "app.db-wal"
+        self.assertGreater(wal.stat().st_size, 32)
+        # Main-file identity alone would pass. The committed WAL must cause
+        # rejection without checkpointing, deleting or modifying source files.
+        before = {p.name:p.read_bytes() for p in self.root.iterdir()}
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            verify(self.root)
+        self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+
+    def test_active_sqlite_transaction_refused(self):
+        for mode in ("delete", "wal"):
+            with self.subTest(mode=mode):
+                code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('PRAGMA journal_mode='+sys.argv[2]); c.execute('BEGIN'); c.execute('SELECT * FROM users').fetchall(); print('ready',flush=True); sys.stdin.read()"
+                with subprocess.Popen([sys.executable, "-c", code, str(self.db), mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+                    try:
+                        self.assertTrue(select.select([child.stdout], [], [], 10)[0])
+                        self.assertEqual(child.stdout.readline().strip(), "ready")
+                        before = {p.name:p.read_bytes() for p in self.root.iterdir()}
+                        with self.assertRaisesRegex(ValueError, "not quiescent"):
+                            verify(self.root)
+                        self.assertEqual(before, {p.name:p.read_bytes() for p in self.root.iterdir()})
+                    finally:
+                        child.stdin.close()
+                        child.wait(timeout=10)
+                self.check(True)
+
 if __name__ == "__main__":
     unittest.main()
+

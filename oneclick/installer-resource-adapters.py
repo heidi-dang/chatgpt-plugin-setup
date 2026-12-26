@@ -102,25 +102,72 @@ def release_tuple(release):
     return " ".join(expected)
 
 
+def contained_link(path, release):
+    raw = os.readlink(path)
+    target = Path(raw)
+    if target.is_absolute():
+        try:
+            parts = target.relative_to(release).parts
+        except ValueError as error:
+            raise ValueError("External release symlink") from error
+        stack = []
+    else:
+        parts = target.parts
+        stack = list(path.parent.relative_to(release).parts)
+    for part in parts:
+        if part == "..":
+            if not stack:
+                raise ValueError("External release symlink")
+            stack.pop()
+        else:
+            stack.append(part)
+        if stack and stack[0] in ("bundle", ".prepare.lock"):
+            raise ValueError("Release symlink targets excluded bundle")
+    try:
+        resolved = path.resolve(strict=True).relative_to(release)
+    except ValueError as error:
+        raise ValueError("External release symlink") from error
+    if not resolved.parts or resolved.parts[0] in ("bundle", ".prepare.lock"):
+        raise ValueError("Release symlink targets excluded resource")
+    return raw
+
+
+def walk_error(error):
+    raise error
+
+
 def artifact_digest(release, uid=0):
     """Bind staged content, excluding the separately verified generated bundle."""
+    release = Path(release).absolute()
     digest = hashlib.sha256()
-    for directory, dirs, files in os.walk(release, followlinks=False):
+    links = {}
+    for directory, dirs, files in os.walk(release, followlinks=False, onerror=walk_error):
         parent = Path(directory)
         if parent == release and "bundle" in dirs:
+            bundle = parent / "bundle"
+            if not stat.S_ISDIR(bundle.lstat().st_mode):
+                raise ValueError("Untrusted excluded bundle")
             dirs.remove("bundle")
+        if parent == release and ".prepare.lock" in files:
+            lock = (parent / ".prepare.lock").lstat()
+            if not stat.S_ISREG(lock.st_mode) or lock.st_uid != uid or stat.S_IMODE(lock.st_mode) != 0o600 or lock.st_nlink != 1 or lock.st_size:
+                raise ValueError("Untrusted prepare lock")
+            files.remove(".prepare.lock")
         for name in sorted(dirs + files):
             path = parent / name
             info = path.lstat()
             if info.st_uid != uid:
                 raise ValueError("Foreign release resource")
             if stat.S_ISLNK(info.st_mode):
-                value = ["link", os.readlink(path)]
+                value = ["link", contained_link(path, release)]
             elif info.st_mode & 0o022:
                 raise ValueError("Writable release resource")
             elif stat.S_ISDIR(info.st_mode):
                 value = ["dir", stat.S_IMODE(info.st_mode)]
             elif stat.S_ISREG(info.st_mode):
+                identity = (info.st_dev, info.st_ino)
+                count, total = links.get(identity, (0, info.st_nlink))
+                links[identity] = (count + 1, total)
                 h = hashlib.sha256()
                 with path.open("rb") as stream:
                     for chunk in iter(lambda: stream.read(1048576), b""):
@@ -130,6 +177,8 @@ def artifact_digest(release, uid=0):
                 raise ValueError("Unsupported release resource")
             digest.update(json.dumps([str(path.relative_to(release)), value], separators=(",", ":")).encode() + b"\\n")
         dirs.sort()
+    if any(count != total for count, total in links.values()):
+        raise ValueError("Release file has external hardlink")
     return digest.hexdigest()
 
 
@@ -167,3 +216,4 @@ if __name__ == "__main__":
         main()
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit("Development installer failed: " + str(error))
+

@@ -25,9 +25,15 @@ python3 -I "$base/host-provision-transaction.py" --verify
 }
 exec 9>>/var/lib/cptr-oneclick/lock
 flock -n 9 || exit 75
-for unit in cptr-backend cptr-mcp cptr-tunnel; do
-  if systemctl is-active --quiet "$unit.service"; then exit 73; fi
-done
+require_quiescent() {
+  local unit active
+  for unit in cptr-backend cptr-mcp cptr-tunnel; do
+    active="$(systemctl show --property=ActiveState --value "$unit.service")" || exit 65
+    [[ "$active" == inactive ]] || exit 73
+  done
+  if pgrep -u cptr >/dev/null; then exit 73; else [[ $? == 1 ]] || exit 65; fi
+}
+require_quiescent
 # Never execute a service-account-writable release as part of privileged setup.
 unsafe_release_resource="$(find "$release" -xdev ! -type l \( ! -user root -o -perm /022 \) -printf '%p uid=%U mode=%m\n' -quit)"
 [[ -z "$unsafe_release_resource" ]] || {
@@ -45,10 +51,10 @@ config_identity="$(stat -c '%U:%G:%a' /etc/cptr)"
   exit 65
 }
 if [[ "${2:-}" == --verify ]]; then
-  # Refuse any service-account process, not merely active systemd units.
-  if pgrep -u cptr >/dev/null; then exit 73; else [[ $? == 1 ]] || exit 65; fi
-  runuser -u cptr -- /usr/bin/python3 -I "$base/verify-database-identity.py"
-  if pgrep -u cptr >/dev/null; then exit 73; else [[ $? == 1 ]] || exit 65; fi
+  # Root opens trusted installer source; the service identity receives code
+  # over stdin, so a private installer checkout need not be exposed.
+  runuser -u cptr -- /usr/bin/python3 -I - < "$base/verify-database-identity.py"
+  require_quiescent
   exit 0
 fi
 token=/var/lib/cptr/data/oneclick-bootstrap.env
@@ -73,4 +79,6 @@ finally:
 PY
 runuser -u cptr -- env CPTR_DATA_DIR=/var/lib/cptr/data PYTHONDONTWRITEBYTECODE=1 \
   "$python" -m cptr.oneclick_bootstrap --fresh --output "$token"
+require_quiescent
 echo 'Pinned backend bootstrap identity initialized or verified; configuration installation remains transactional.'
+

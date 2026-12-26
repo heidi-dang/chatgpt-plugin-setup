@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import select
 from pathlib import Path
 import subprocess
 import sys
@@ -38,6 +39,22 @@ class Tests(unittest.TestCase):
         with mod.locked(self.lock):
             pass
 
+    def test_lock_released_after_process_death(self):
+        code = 'exec(' + repr("with m['locked'](p):\n print('ready', flush=True)\n import sys; sys.stdin.read()") + ')'
+        with subprocess.Popen(self.child(code), stdout=subprocess.PIPE, stdin=subprocess.PIPE, text=True) as proc:
+            try:
+                self.assertTrue(select.select([proc.stdout], [], [], 10)[0])
+                self.assertEqual(proc.stdout.readline().strip(), "ready")
+                with self.assertRaises(BlockingIOError):
+                    with mod.locked(self.lock):
+                        pass
+            finally:
+                proc.kill()
+                proc.wait(timeout=10)
+            self.assertEqual(proc.returncode, -9)
+        with mod.locked(self.lock):
+            pass
+
     def test_symlink_refused(self):
         target = self.lock.with_name("foreign")
         target.write_text("keep")
@@ -55,3 +72,4 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
