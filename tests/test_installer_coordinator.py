@@ -48,6 +48,20 @@ class Tests(unittest.TestCase):
             self.tx().run("resume")
         self.assertEqual(self.tx().path.read_bytes(), before)
 
+    def test_release_tuple_mismatch(self):
+        self.manifest["release_tuple"] = " ".join(["a"*40, "b"*40, "c"*40])
+        self.tx().run("fresh")
+        before = self.tx().path.read_bytes()
+        self.manifest["release_tuple"] = " ".join(["a"*40, "b"*40, "d"*40])
+        with self.assertRaises(mod.InstallerError):
+            self.tx().run("resume")
+        self.assertEqual(self.tx().path.read_bytes(), before)
+
+    def test_invalid_release_tuple(self):
+        self.manifest["release_tuple"] = "invalid"
+        with self.assertRaises(mod.InstallerError):
+            self.tx()
+
     def test_verify_failure_preserves_commit(self):
         self.tx().run("fresh")
         before = self.tx().path.read_bytes()

@@ -61,6 +61,24 @@ jobs:
           done
           sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/tests/backend-restore-integration.py" "$integration_dir/backend-restore-integration.py"
           sudo runuser -u cptr -- env GITHUB_ACTIONS=true PYTHONDONTWRITEBYTECODE=1 CPTR_DATA_DIR="$integration_dir/source" "$release/computer/.venv/bin/python" "$integration_dir/backend-restore-integration.py"
+          # Fixture provenance binds the runner-provided Node, not a production toolchain.
+          node_digest="$(sha256sum "$node_binary" | cut -d' ' -f1)"
+          uv_digest="$(sha256sum "$(command -v uv)" | cut -d' ' -f1)"
+          node_version="$(node -p 'process.versions.node')"
+          sudo python3 -I oneclick/toolchain-provenance.py seal /opt/cptr-toolchain "$node_digest" "$uv_digest"
+          cli_dir="$(mktemp -d /tmp/cptr-installer-cli.XXXXXXXX)"
+          sudo cp -a oneclick "$cli_dir/"
+          sudo chown -R root:root "$cli_dir"
+          sudo chmod -R go-w "$cli_dir"
+          cli="$cli_dir/oneclick/installer-resource-adapters.py"
+          args=("$release" "$node_version" "$node_digest" "$uv_digest")
+          test "$(sudo python3 -I "$cli" status "${args[@]}")" = none
+          sudo python3 -I "$cli" fresh "${args[@]}"
+          test "$(sudo python3 -I "$cli" status "${args[@]}")" = committed
+          sudo python3 -I "$cli" resume "${args[@]}"
+          sudo python3 -I "$cli" verify "${args[@]}"
+          if sudo python3 -I "$cli" fresh "${args[@]}"; then exit 1; fi
+          if sudo python3 -I "$cli" verify "$release" "$node_version" "$(printf '%064d' 0)" "$uv_digest"; then exit 1; fi
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --install-development-local "$release"
           sudo bash install.sh --qualify-local
