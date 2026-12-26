@@ -270,3 +270,5 @@ Qualified revision: b702947bfa1b8db35e16d61b7d143c0995cdae2d. Bootstrap 51830671
 
 ## Batch D implementation checkpoint
 Baseline 9ca5947dc7c1db7aacf4d2a8f83f4299fb19f7aa. Source-supported V1-04/06/07/08 corrections: retry parent and absent-journal sync, reject zero payload write, shared inode-checked journal temporary cleanup on caught failures, terminal rollback conflict detection. Five new deterministic regressions. Abrupt process death may leave untracked temporary files; no sweeping. Baseline reproductions not executed separately; CI pending. No Batch E or privileged activation.
+
+Batch D follow-up: added parent journal fsync failure and replace failure tests, asserting foreign temp preservation, unchanged prior decision, target bytes and successful retry. Verified modes local-unit and rollback 100755, coordinator 100644. Initial CI 51870290744/51870290793 running at inspection. Baseline reproduction not run. Seven new tests total, acceptance pending exact-SHA CI.

@@ -146,6 +146,38 @@ class AdditionalTests(unittest.TestCase):
     setUp = BoundaryTests.setUp
     tx = BoundaryTests.tx
     interrupt = BoundaryTests.interrupt
+    def test_parent_temp_sync_failure_preserves_foreign(self):
+        state = self.root / "state"
+        foreign = state / ".coordinator-foreign"
+        foreign.write_bytes(b"keep")
+        original = os.fsync
+        def fail(fd):
+            import stat
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("parent journal sync")
+            original(fd)
+        with patch.object(mod.rb.os, "fsync", side_effect=fail):
+            with self.assertRaisesRegex(OSError, "parent journal sync"):
+                self.tx().begin({"a": b"A", "b": b"B"})
+        self.assertEqual(list(state.glob(".coordinator-*")), [foreign])
+        self.assertEqual(foreign.read_bytes(), b"keep")
+        self.assertIsNone(self.tx().read())
+        self.assertEqual(list((self.root / "destination").iterdir()), [])
+        self.assertEqual(self.tx().begin({"a": b"A", "b": b"B"}), "committed")
+
+    def test_parent_replace_failure_preserves_decision(self):
+        self.interrupt()
+        tx = self.tx()
+        before = tx.path.read_bytes()
+        with patch.object(mod.os, "replace", side_effect=OSError("replace")):
+            with self.assertRaisesRegex(OSError, "replace"):
+                tx.recover()
+        self.assertEqual(tx.path.read_bytes(), before)
+        self.assertEqual(list(tx.state.glob(".coordinator-*")), [])
+        self.assertEqual((tx.dest / "a").read_bytes(), b"A")
+        self.assertEqual((tx.dest / "b").read_bytes(), b"B")
+        self.assertEqual(self.tx().recover(), "rolled-back")
+
     def test_fsync_failure_before_commit(self):
         original = mod.rb.sync_directory
         def fail_after_intent(path):
