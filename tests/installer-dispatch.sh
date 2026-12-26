@@ -18,6 +18,19 @@ assert sys.argv[1] in ("fresh", "resume", "status", "verify")
 assert sys.argv[2:] == ["release", "22.1.0", "node-digest", "uv-digest"]
 sys.exit(42)
 PY
+# Exercise the exact dispatch on Ubuntu; elsewhere adapt only the isolated
+# fixture copy, never the privileged production entry point.
+if [[ ! -x /usr/bin/python3 ]]; then
+  python3 - "$tmp/install.sh" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+source = path.read_text()
+needle = 'exec /usr/bin/python3 -I "$base/oneclick/installer-resource-adapters.py"'
+assert source.count(needle) == 1
+path.write_text(source.replace(needle, needle.replace('/usr/bin/python3', 'python3')))
+PY
+  echo 'Fixture-only interpreter adaptation; privileged dispatch not qualified'
+fi
 for mode in fresh resume status verify; do
   rc=0
   bash "$tmp/install.sh" --development-installer "$mode" release 22.1.0 node-digest uv-digest || rc=$?
