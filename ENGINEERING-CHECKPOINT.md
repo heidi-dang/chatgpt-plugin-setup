@@ -408,3 +408,5 @@ Coordinator ufr34cg2 exit 0: 38 coordinator, 6 global lock, 15 database identity
 Cleanup receipt correction: 2/2 passed 2.525s; cleanup_failed state and rc125. Publication inode substitution, FIFO and fsync tests 3/3 passed 0.783s; same-UID concurrent mutation remains outside verified containment.
 
 Integrated orchestration 5w39pag4 exit 0: 10/10 in 22.738s and shell gates passed. Development qualification only; escaped sessions and same-UID mutation not fully contained. Candidate tuple changes remain separate pending verification.
+
+Exact SHA 857819b75c8b06f75d9db51da1efd0df02ece61a: bootstrap run 52043928140 both Ubuntu jobs passed; full build 52043928107 both failed at invalid marker after extension 78/78. Ubuntu22 backend 1494 passed, 2 skipped, 160 subtests. ACL inheritance hypothesis addressed with exclusive mode0600 marker; local ACL fixture xhik4t6k exit0, shell gates and 10/10 tests 23.261s. Candidate commits exist but not qualified; npm high/critical findings pending audit.

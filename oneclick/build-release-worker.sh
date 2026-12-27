@@ -44,4 +44,14 @@ checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/exte
  (cd "$stage" && computer/.venv/bin/cptr --help))
 (cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && CPTR_BACKEND_REPO="$stage/computer" CPTR_EXTENSION_REPO="$stage/extension" npm run check:cross-repo-contract)
 (cd "$stage/extension" && npm ci && npm run check)
-printf '%s\n' "$backend $plugin $extension" >"$stage/build-complete.pending"
+python3 -I - "$stage" "$backend $plugin $extension" <<'PYMARKER'
+import os
+import sys
+fd = os.open(os.path.join(sys.argv[1], "build-complete.pending"),
+             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w") as stream:
+    os.fchmod(stream.fileno(), 0o600)
+    stream.write(sys.argv[2] + "\n")
+    stream.flush()
+    os.fsync(stream.fileno())
+PYMARKER

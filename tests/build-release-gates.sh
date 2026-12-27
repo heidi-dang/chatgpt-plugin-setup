@@ -49,6 +49,10 @@ build) if [[ "$FAIL_GATE" == wheel ]]; then exit 41; fi; mkdir -p "$4"; mkdir -p
 esac
 MOCK
 chmod +x "$tmp/bin/"*
+# Default ACLs can override umask for shell redirection.
+if command -v setfacl >/dev/null; then
+  setfacl -d -m u::rwx,g::rwx,o::--- "$tmp"
+fi
 for gate in wheel inventory extension success; do
   rc=0
   FAIL_GATE="$gate" PATH="$tmp/bin:$PATH" bash "$base/oneclick/build-release.sh" "$tmp/$gate" "$base/oneclick/releases.env" || rc=$?
@@ -57,7 +61,7 @@ for gate in wheel inventory extension success; do
     wheel) [[ "$rc" == 41 && ! -e "$tmp/$gate/build-complete" ]];;
     inventory) [[ "$rc" != 0 && ! -e "$tmp/$gate/build-complete" ]];;
     extension) [[ "$rc" == 42 && ! -e "$tmp/$gate/build-complete" ]];;
-    success) [[ "$rc" == 0 && -s "$tmp/$gate/build-complete" ]];;
+    success) [[ "$rc" == 0 && -s "$tmp/$gate/build-complete" && "$(stat -c %a "$tmp/$gate/build-complete")" == 600 ]];;
   esac
 done
 echo 'Wheel and extension failure propagation and publication ordering passed (command fixtures).'
