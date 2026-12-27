@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Build immutable source trees as an unprivileged account; never activate them.
+[[ $# == 2 ]] || { echo 'Usage: build-release.sh STAGING_DIRECTORY RELEASE_MANIFEST' >&2; exit 64; }
+[[ "$(id -u)" != 0 ]] || { echo 'Build must not run as root' >&2; exit 77; }
+stage="$(realpath -m -- "$1")"
+manifest="$2"
+helpers="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ ! -e "$stage" ]] || { echo 'Staging directory already exists' >&2; exit 73; }
+read_sha() {
+  local value
+  value="$(sed -n "s/^$1=//p" "$manifest")"
+  [[ "$value" =~ ^[0-9a-f]{40}$ ]] || return 65
+  printf '%s' "$value"
+}
+backend="$(read_sha BACKEND_SHA)"
+plugin="$(read_sha PLUGIN_SHA)"
+extension="$(read_sha EXTENSION_SHA)"
+for cmd in git uv npm node java javac python3; do command -v "$cmd" >/dev/null || exit 69; done
+[[ "$(javac -version 2>&1)" == javac\ 17.* ]] || { echo "Java 17 JDK required" >&2; exit 69; }
+umask 077
+mkdir -- "$stage"
+checkout() {
+  git init -q "$2"
+  git -C "$2" remote add origin "$1"
+  git -C "$2" fetch --depth=1 origin "$3"
+  git -C "$2" checkout --detach FETCH_HEAD
+  [[ "$(git -C "$2" rev-parse HEAD)" == "$3" ]]
+}
+checkout https://github.com/heidi-dang/computer.git "$stage/computer" "$backend"
+checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugin" "$plugin"
+checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/extension" "$extension"
+[[ "$(node -p 'process.versions.node.split(".")[0]')" == 22 ]] || { echo 'Node 22 required' >&2; exit 69; }
+(cd "$stage/computer" &&
+ npm ci --prefix cptr/frontend &&
+ npm --prefix cptr/frontend run build:clean &&
+ UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR="$stage/python-runtime" UV_PYTHON_PREFERENCE=only-managed uv sync --frozen --all-extras --group dev &&
+ export CPTR_DATA_DIR="$stage/test-data" &&
+ .venv/bin/python -c "import asyncio; from cptr.utils.db import init_db; asyncio.run(init_db())" &&
+ .venv/bin/python -m pytest -q &&
+ uv build --wheel --out-dir "$stage/wheels" &&
+ python3 -I "$helpers/verify-wheel.py" "$stage/computer" "$stage/wheels" &&
+ UV_LINK_MODE=copy uv pip install --python .venv/bin/python --no-deps --reinstall "$stage"/wheels/*.whl &&
+ (cd "$stage" && computer/.venv/bin/cptr --help))
+(cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && CPTR_BACKEND_REPO="$stage/computer" CPTR_EXTENSION_REPO="$stage/extension" npm run check:cross-repo-contract)
+(cd "$stage/extension" && npm ci && npm run check)
+printf '%s\n' "$backend $plugin $extension" >"$stage/build-complete.pending"

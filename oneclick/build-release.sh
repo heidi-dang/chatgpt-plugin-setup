@@ -1,42 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Build immutable source trees as an unprivileged account; never activate them.
+# Supervise the complete build in one process group; never activate it.
 [[ $# == 2 ]] || { echo 'Usage: build-release.sh STAGING_DIRECTORY RELEASE_MANIFEST' >&2; exit 64; }
-[[ "$(id -u)" != 0 ]] || { echo 'Build must not run as root' >&2; exit 77; }
-stage="$1"
-manifest="$2"
-[[ ! -e "$stage" ]] || { echo 'Staging directory already exists' >&2; exit 73; }
-read_sha() {
-  local value
-  value="$(sed -n "s/^$1=//p" "$manifest")"
-  [[ "$value" =~ ^[0-9a-f]{40}$ ]] || return 65
-  printf '%s' "$value"
+[[ "$(id -u)" != 0 ]] || exit 77
+# Reject symlink components before canonicalization, including dangling links.
+stage="$(python3 -I -c 'import os,sys,stat; from pathlib import Path
+p=Path(os.path.abspath(sys.argv[1]))
+if any(x.is_symlink() for x in (p,*p.parents)): sys.exit(73)
+for parent in p.parents:
+    st=parent.stat()
+    if st.st_uid not in (0,os.getuid()) or (st.st_mode & 0o022 and not st.st_mode & stat.S_ISVTX): sys.exit(73)
+print(p)' "$1")"
+helpers="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ ! -e "$stage" ]] || exit 73
+command -v python3 >/dev/null || exit 69
+supervisor=
+interrupt() {
+  local rc="$1"
+  trap '' TERM INT
+  if [[ -n "$supervisor" ]]; then
+    kill -TERM "$supervisor" 2>/dev/null || true
+    wait "$supervisor" || true
+  fi
+  exit "$rc"
 }
-backend="$(read_sha BACKEND_SHA)"
-plugin="$(read_sha PLUGIN_SHA)"
-extension="$(read_sha EXTENSION_SHA)"
-for cmd in git uv npm node; do command -v "$cmd" >/dev/null || exit 69; done
-umask 077
-mkdir -- "$stage"
-checkout() {
-  git init -q "$2"
-  git -C "$2" remote add origin "$1"
-  git -C "$2" fetch --depth=1 origin "$3"
-  git -C "$2" checkout --detach FETCH_HEAD
-  [[ "$(git -C "$2" rev-parse HEAD)" == "$3" ]]
-}
-checkout https://github.com/heidi-dang/computer.git "$stage/computer" "$backend"
-checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugin" "$plugin"
-checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/extension" "$extension"
-[[ "$(node -p 'process.versions.node.split(".")[0]')" == 22 ]] || { echo 'Node 22 required' >&2; exit 69; }
-(cd "$stage/computer" &&
- npm ci --prefix cptr/frontend &&
- npm --prefix cptr/frontend run build:clean &&
- UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR="$stage/python-runtime" UV_PYTHON_PREFERENCE=only-managed uv sync --frozen --all-extras --group dev &&
- export CPTR_DATA_DIR="$stage/test-data" &&
- .venv/bin/python -c "import asyncio; from cptr.utils.db import init_db; asyncio.run(init_db())" &&
- .venv/bin/python -m pytest -q)
-(cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && CPTR_BACKEND_REPO="$stage/computer" CPTR_EXTENSION_REPO="$stage/extension" npm run check:cross-repo-contract)
-printf '%s\n' "$backend $plugin $extension" >"$stage/build-complete"
-echo 'Staged build complete; activation requires separate qualification.'
+trap 'interrupt 143' TERM
+trap 'interrupt 130' INT
+python3 -I "$helpers/supervise-build.py" --wrapper-pid "$$" "$stage.status.json" 14400 bash "$helpers/build-release-worker.sh" "$stage" "$2" &
+supervisor=$!
+wait "$supervisor"
 
+python3 -I "$helpers/publish-build.py" "$stage"
+echo 'Staged build complete; activation requires separate qualification.'
