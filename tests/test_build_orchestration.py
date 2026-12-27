@@ -131,6 +131,25 @@ class BuildOrchestrationTests(unittest.TestCase):
             self.assertEqual(json.loads(status.read_text()),
                              {"state": "cleanup_failed", "exit_code": 125, "reason": "cleanup_error"})
 
+    def test_publication_single_link_and_no_replace(self):
+        with tempfile.TemporaryDirectory() as d:
+            stage = Path(d)
+            pending = stage / "build-complete.pending"
+            published = stage / "build-complete"
+            pending.write_text("verified")
+            pending.chmod(0o600)
+            inode = pending.stat().st_ino
+            published.write_text("existing")
+            command = [sys.executable, str(BASE / "publish-build.py"), d]
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual(published.read_text(), "existing")
+            published.unlink()
+            subprocess.run(command, check=True)
+            self.assertFalse(pending.exists())
+            self.assertEqual(published.stat().st_nlink, 1)
+            self.assertEqual(published.stat().st_ino, inode)
+            self.assertEqual(published.stat().st_mode & 0o777, 0o600)
+
     def test_publication_fifo_refused(self):
         with tempfile.TemporaryDirectory() as d:
             stage = Path(d)
@@ -152,12 +171,13 @@ class BuildOrchestrationTests(unittest.TestCase):
             pending = stage / "build-complete.pending"
             pending.write_text("verified")
             pending.chmod(0o600)
-            original = os.link
+            original = publisher.rename_noreplace
             def substituted(*args, **kwargs):
-                pending.rename(stage / "original")
-                pending.write_text("substituted")
+                if args[1] == "build-complete.pending":
+                    pending.rename(stage / "original")
+                    pending.write_text("substituted")
                 return original(*args, **kwargs)
-            with patch.object(os, "link", substituted):
+            with patch.object(publisher, "rename_noreplace", substituted):
                 with self.assertRaisesRegex(ValueError, "publication inode changed"):
                     publisher.publish(stage)
             self.assertFalse((stage / "build-complete").exists())
