@@ -103,6 +103,7 @@ for point in ["intent", "commit", "committed"] + [prefix + ":" + name for name i
 
 class ArtifactTests(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.parent = Path(tmp.name)
@@ -114,6 +115,11 @@ class ArtifactTests(unittest.TestCase):
 
     def hash(self):
         return self.digest(self.release, os.getuid())
+
+    def test_group_writable_payload_refused(self):
+        self.payload.chmod(0o664)
+        with self.assertRaisesRegex(ValueError, "Writable release resource"):
+            self.hash()
 
     def test_internal_symlink_binds_target_content(self):
         (self.release / "link").symlink_to("payload")

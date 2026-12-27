@@ -9,6 +9,9 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 class ResumeTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+
     def test_resume_and_conflicts(self):
         with tempfile.TemporaryDirectory() as tmp:
             release = Path(tmp)

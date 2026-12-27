@@ -11,6 +11,25 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 class ProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        # Model the private production staging tree regardless of host umask.
+        self.addCleanup(os.umask, os.umask(0o077))
+
+    def test_group_writable_tree_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            payload = root / "payload"
+            payload.write_text("fixture")
+            payload.chmod(0o664)
+            with self.assertRaisesRegex(ValueError, "unsafe toolchain permissions"):
+                mod.seal(root, ["a"], os.getuid())
+            self.assertFalse((root / mod.MARK).exists())
+            payload.chmod(0o600)
+            root.chmod(0o770)
+            with self.assertRaisesRegex(ValueError, "unsafe toolchain permissions"):
+                mod.seal(root, ["a"], os.getuid())
+            self.assertFalse((root / mod.MARK).exists())
+
     def test_publication_and_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / "staged"

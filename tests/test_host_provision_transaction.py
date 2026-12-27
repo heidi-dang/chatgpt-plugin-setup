@@ -72,6 +72,7 @@ class FakeAccounts:
 
 class HostProvisionTransactionTests(unittest.TestCase):
     def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -341,11 +342,14 @@ class HostProvisionTransactionTests(unittest.TestCase):
 
         worker = threading.Thread(target=run_first)
         worker.start()
-        self.assertTrue(entered.wait(10))
-        with self.assertRaisesRegex(MODULE.ProvisionError, "already active"):
-            self.provisioner(fault=False).provision(resume=True)
-        release.set()
-        worker.join(10)
+        try:
+            self.assertTrue(entered.wait(10))
+            with self.assertRaisesRegex(MODULE.ProvisionError, "already active"):
+                self.provisioner(fault=False).provision(resume=True)
+        finally:
+            release.set()
+            # Real durable fsync operations can exceed ten seconds on a busy host.
+            worker.join(60)
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
         self.provisioner(fault=False).verify()
