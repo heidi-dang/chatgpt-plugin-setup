@@ -38,6 +38,13 @@ cat > "$tmp/bin/npm" <<'MOCK'
 if [[ "$FAIL_GATE" == hardkill ]]; then echo "$$" > "$INTERRUPT_READY"; sleep 4; touch "$INTERRUPT_READY.escaped"; fi
 if [[ "$FAIL_GATE" == interrupt ]]; then touch "$INTERRUPT_READY"; sleep 30; fi
 if [[ "$PWD" == */extension && "$*" == 'run check' && "$FAIL_GATE" == extension ]]; then exit 42; fi
+if [[ "$FAIL_GATE" == compact ]]; then
+  case "$PWD" in
+    */computer) mkdir -p cptr/frontend/node_modules; chmod 700 cptr cptr/frontend cptr/frontend/node_modules ;;
+    */plugin) mkdir -p node_modules dist/server; chmod 700 "$PWD" node_modules dist dist/server; printf server > dist/server/index.js ;;
+    */extension) mkdir -p node_modules dist; chmod 700 "$PWD" node_modules dist; printf manifest > dist/manifest.json ;;
+  esac
+fi
 exit 0
 MOCK
 cat > "$tmp/bin/uv" <<'MOCK'
@@ -89,6 +96,17 @@ for gate in wheel inventory extension success; do
   esac
 done
 echo 'Wheel and extension failure propagation and publication ordering passed (command fixtures).'
+
+# Opt-in compaction must archive only the two build dependency trees after the
+# real worker gates, before publishing the build marker. No existing resource
+# is removed; the test's disposable command fixture is isolated.
+FAIL_GATE=compact CPTR_COMPACT_RUNTIME=1 PATH="$tmp/bin:$PATH" bash "$base/oneclick/build-release.sh" "$tmp/compact" "$base/oneclick/releases.env"
+[[ -s "$tmp/compact/build-complete" && -s "$tmp/compact/compact-runtime.json" ]]
+[[ ! -e "$tmp/compact/computer/cptr/frontend/node_modules" && ! -e "$tmp/compact/extension/node_modules" ]]
+archive="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["archive"])' "$tmp/compact/compact-runtime.json")"
+[[ -d "$tmp/$archive/computer/cptr/frontend/node_modules" && -d "$tmp/$archive/extension/node_modules" ]]
+[[ -d "$tmp/compact/plugin/node_modules" && -f "$tmp/compact/computer/cptr/frontend/build/index.html" ]]
+echo 'Opt-in compact runtime archive and publication ordering passed.'
 
 
 # Interrupt the public wrapper while its actual worker is blocked in npm.

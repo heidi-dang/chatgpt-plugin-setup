@@ -18,6 +18,10 @@ plugin="$(read_sha PLUGIN_SHA)"
 extension="$(read_sha EXTENSION_SHA)"
 for cmd in git uv npm node java javac python3; do command -v "$cmd" >/dev/null || exit 69; done
 [[ "$(javac -version 2>&1)" == javac\ 17.* ]] || { echo "Java 17 JDK required" >&2; exit 69; }
+case "${CPTR_COMPACT_RUNTIME:-0}" in
+  0|1) ;;
+  *) echo 'CPTR_COMPACT_RUNTIME must be 0 or 1' >&2; exit 64 ;;
+esac
 umask 077
 mkdir -m 700 -- "$stage"
 checkout() {
@@ -51,6 +55,13 @@ fi
  (cd "$stage" && computer/.venv/bin/cptr --help))
 (cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && CPTR_BACKEND_REPO="$stage/computer" CPTR_EXTENSION_REPO="$stage/extension" npm run check:cross-repo-contract)
 (cd "$stage/extension" && npm ci && npm run check)
+# Optional local-development compact layout: retain generated build-only
+# dependency trees in a separate private archive, before sealing. The runtime
+# still includes all source, wheel, frontend build, plugin dependencies and
+# extension distribution; default packaging is unchanged.
+if [[ "${CPTR_COMPACT_RUNTIME:-0}" == 1 ]]; then
+  /usr/bin/python3 -IB "$helpers/compact-runtime.py" "$stage"
+fi
 python3 -I - "$stage" "$backend $plugin $extension" <<'PYMARKER'
 import os
 import sys
