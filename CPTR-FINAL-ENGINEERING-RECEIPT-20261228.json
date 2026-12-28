@@ -1,0 +1,129 @@
+{
+  "host_blockers": {
+    "existing_receipt_state": "running",
+    "existing_release": "/opt/cptr/releases/local-ubuntu-20261228",
+    "installer_journal_present": false,
+    "pipeline_stage": "build-intent",
+    "production_prebuilt_trust_anchor_configured": false
+  },
+  "not_performed": [
+    "authorized actual host installation until safety gates satisfied",
+    "live authenticated MCP qualification for new installation",
+    "real host time-to-install benchmarks",
+    "public release",
+    "full frontend zero-warning build",
+    "five-consumer authenticated acceptance"
+  ],
+  "pending_gates": [
+    "Authenticated five-consumer integrated acceptance",
+    "Guarded source/prebuilt dispatch",
+    "Source/receipt cross-product recovery and idempotency",
+    "Frontend 160 deprecations and warning-free production build",
+    "Backend isolated failing regression diagnosis",
+    "Live local host installation after ambiguous build receipt resolved",
+    "Signed production manifest from independent trust anchor",
+    "Actual host performance timings",
+    "Systemd/SQLite/frontend/authenticated MCP functional checks"
+  ],
+  "release_qualified": false,
+  "restrictions_preserved": [
+    "no deletion",
+    "no push",
+    "no main merge",
+    "no production deployment",
+    "no new VM",
+    "no creation of production trust anchors",
+    "preserve existing partial release and journal"
+  ],
+  "scope": "development-only, no production or host activation",
+  "time_utc": "2026-12-27T16:29:12.222475+00:00",
+  "verified": {
+    "cross_filesystem_real_tmpfs_fixture": {
+      "failed": 0,
+      "note": "real distinct source and destination filesystem devices; ephemeral test fixtures",
+      "passed": 1
+    },
+    "elk": {
+      "aggregate_bytes": 1567117,
+      "aggregate_limit": 1638400,
+      "assets": [
+        {
+          "name": "elk-worker-fragment-1.min.js",
+          "sha256": "490a1c22933f1fc4636a55cf35550b0c31e595cd4d9d6cdbb68e2c92d61f7c62",
+          "size_bytes": 1391961
+        },
+        {
+          "name": "elk-worker-fragment-2.min.js",
+          "sha256": "cea8428ac94bc390bb0323cb9bf3aead417e6de679c6706498ef7d128be8c9fe",
+          "size_bytes": 6661
+        },
+        {
+          "name": "elk-worker-fragment-3.min.js",
+          "sha256": "7f3dff52eb979b9804d8982da6b908274d29f03040b6a3a56d3d9254596b99b4",
+          "size_bytes": 15449
+        },
+        {
+          "name": "elk-worker-fragment-4.min.js",
+          "sha256": "e5b25ccc3bfe851e69e3ad886e8f7569514c99f0b9ee37d94ac0853f1aaa2982",
+          "size_bytes": 5196
+        },
+        {
+          "name": "elk-worker-fragment-5.min.js",
+          "sha256": "212a47afb819b3acd9ef463faf46f2ed68b5176b83998fe3ed58b8e1052b0205",
+          "size_bytes": 7317
+        },
+        {
+          "name": "elk-worker-fragment-6.min.js",
+          "sha256": "2278d24cc0b227240dd039e2941b02f5d2cf8f15900669f30ac7ad6c18395878",
+          "size_bytes": 5839
+        },
+        {
+          "name": "elk-worker-fragment-7.min.js",
+          "sha256": "a9873cbd6fb67782977daafa947ab27c9a2a148d6e37de66075099c70051db89",
+          "size_bytes": 2593
+        },
+        {
+          "name": "elk-worker.min.js",
+          "sha256": "f2198345492495e53a192cf54c60fb9a53f21eb37550a1fccab31d26e1af1899",
+          "size_bytes": 132101
+        }
+      ],
+      "individual_limit": 1433600,
+      "largest_bytes": 1391961
+    },
+    "expanded_regression_suite": {
+      "elapsed_seconds": 63.47,
+      "failed": 0,
+      "passed": 114
+    },
+    "frontend_security_unit_tests": {
+      "failed": 0,
+      "passed": 4
+    },
+    "frontend_typecheck": {
+      "errors": 0,
+      "production_build_clean": "failed_due_to_svelte_warnings",
+      "warnings": 160
+    },
+    "initial_targeted_pytests": {
+      "elapsed_seconds": 17.76,
+      "failed": 0,
+      "passed": 46
+    },
+    "orchestrator_fixture_acceptance": {
+      "failed": 0,
+      "passed": 3
+    },
+    "post_cross_filesystem_regression": {
+      "elapsed_seconds": 25.13,
+      "failed": 0,
+      "passed": 67
+    },
+    "production_npm_audit": {
+      "reported_vulnerabilities": 0
+    },
+    "service_render_shell_suite": "passed",
+    "shell_scripts_bash_n": 2
+  },
+  "workspace": "/home/shacker/Workspace/cptr-development-unified-20261227"
+}

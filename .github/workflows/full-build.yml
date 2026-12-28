@@ -1,0 +1,186 @@
+name: Cross-repository development build
+on:
+  push:
+    branches: ['feat/oneclick-v1']
+    paths: ['oneclick/**', 'install.sh', 'tests/**', '.github/workflows/full-build.yml']
+  pull_request:
+    branches: ['main']
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - name: Verify build prerequisites
+        run: |
+          node --version
+          test "$(node -p 'process.versions.node.split(".")[0]')" = 22
+          python3 -m venv "$RUNNER_TEMP/build-tools"
+          "$RUNNER_TEMP/build-tools/bin/pip" install 'uv==0.12.10'
+          echo "$RUNNER_TEMP/build-tools/bin" >> "$GITHUB_PATH"
+      - name: Build and test pinned source tuple
+        run: |
+          # Hosted disposable runner only; never apply to an existing VPS.
+          test "$GITHUB_ACTIONS" = true
+          # Hosted runner images make some system directories writable by
+          # the runner account. Match a fresh host's trusted publication
+          # boundary before exercising the unchanged privileged installer.
+          # Only the directory entries themselves are changed, never contents.
+          for dir in /opt /usr/local/bin; do
+            sudo test -d "$dir"
+            sudo test ! -L "$dir"
+            sudo stat -c '%n %u:%g %a' "$dir"
+            sudo chown root:root "$dir"
+            sudo chmod 0755 "$dir"
+            test "$(sudo stat -c '%u:%a' "$dir")" = 0:755
+          done
+          # The hosted image has an unrelated global TypeScript launcher.
+          # Preserve it in the disposable runner's private backup instead of
+          # asking the installer to overwrite a pre-existing executable.
+          if sudo test -e /usr/local/bin/tsc || sudo test -L /usr/local/bin/tsc; then
+            backup="$(sudo mktemp -d /var/tmp/cptr-ci-runner-launcher-XXXXXX)"
+            sudo mv -T -- /usr/local/bin/tsc "$backup/tsc"
+            sudo test ! -e /usr/local/bin/tsc
+            sudo test ! -L /usr/local/bin/tsc
+          fi
+          node_binary="$(realpath -e -- "$(command -v node)")"
+          test "$("$node_binary" -p 'process.versions.node.split(".")[0]')" = 22
+          sudo test ! -e /opt/cptr-toolchain && sudo test ! -L /opt/cptr-toolchain
+          sudo install -d -o root -g root -m 0755 /opt/cptr-toolchain/bin
+          sudo install -o root -g root -m 0755 "$node_binary" /opt/cptr-toolchain/bin/node
+          # Native language providers run under an empty environment and
+          # depend on the complete managed toolchain rather than runner PATH.
+          node_root="$(dirname "$(dirname "$node_binary")")"
+          npm_cli="$(realpath -e -- "$(command -v npm)")"
+          test "$npm_cli" = "$node_root/lib/node_modules/npm/bin/npm-cli.js"
+          sudo install -d -o root -g root -m 0755 /opt/cptr-toolchain/lib/node_modules
+          sudo cp -a -- "$node_root/lib/node_modules/npm" /opt/cptr-toolchain/lib/node_modules/npm
+          sudo chown -hR root:root /opt/cptr-toolchain/lib
+          sudo chmod -R go-w /opt/cptr-toolchain/lib
+          sudo ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/cptr-toolchain/bin/npm
+          sudo install -o root -g root -m 0755 "$(realpath -e -- "$(command -v uv)")" /opt/cptr-toolchain/bin/uv
+          sudo -u "$(id -un)" env -i PATH=/opt/cptr-toolchain/bin:/usr/bin:/bin npm --version
+          sudo -u "$(id -un)" env -i PATH=/opt/cptr-toolchain/bin:/usr/bin:/bin uv --version
+          sudo python3 -I oneclick/node_runtime.py
+          sudo bash install.sh --provision-fresh-host
+          sudo chown "$(id -u):$(id -g)" /opt/cptr/releases
+          release=/opt/cptr/releases/ci-runtime
+          bash oneclick/build-release.sh "$release" oneclick/releases.env
+          test -s "$release/build-complete"
+          sudo chown -hR root:root "$release"
+          sudo chmod -R go-w "$release"
+          sudo chmod -R a+rX "$release"
+          sudo chown root:root /opt/cptr/releases
+          sudo chmod 0755 /opt/cptr/releases
+          # Check the actual interpreter as the service identity before initialization.
+          sudo runuser -u cptr -- "$release/computer/.venv/bin/python" -c 'import sys; print(sys.version)'
+          # Exercise the pinned backend's real token + DB identity recovery contract.
+          # The runner checkout is not traversable by cptr, so stage only this harness under /tmp.
+          integration_dir="$(sudo runuser -u cptr -- mktemp -d /tmp/cptr-bootstrap-test.XXXXXXXX)"
+          [[ "$integration_dir" =~ ^/tmp/cptr-bootstrap-test\.[A-Za-z0-9]{8}$ ]]
+          trap 'sudo rm -rf -- "$integration_dir"' EXIT
+          sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/tests/backend-bootstrap-integration.py" "$integration_dir/backend-bootstrap-integration.py"
+          sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/oneclick/verify-database-identity.py" "$integration_dir/verify-database-identity.py"
+          sudo runuser -u cptr -- env PYTHONDONTWRITEBYTECODE=1 "$release/computer/.venv/bin/python" "$integration_dir/backend-bootstrap-integration.py"
+          # Genuine migration-generated database, isolated from service data.
+          for file in sqlite-backup.py sqlite-restore.py; do
+            sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/oneclick/$file" "$integration_dir/$file"
+          done
+          sudo install -o cptr -g cptr -m 0644 "$GITHUB_WORKSPACE/tests/backend-restore-integration.py" "$integration_dir/backend-restore-integration.py"
+          sudo runuser -u cptr -- env GITHUB_ACTIONS=true PYTHONDONTWRITEBYTECODE=1 CPTR_DATA_DIR="$integration_dir/source" "$release/computer/.venv/bin/python" "$integration_dir/backend-restore-integration.py"
+          # Fixture provenance binds the runner-provided Node, not a production toolchain.
+          node_digest="$(sha256sum "$node_binary" | cut -d' ' -f1)"
+          uv_digest="$(sha256sum "$(command -v uv)" | cut -d' ' -f1)"
+          node_version="$(node -p 'process.versions.node')"
+          sudo python3 -I oneclick/toolchain-provenance.py seal /opt/cptr-toolchain "$node_digest" "$uv_digest"
+          cli_dir="$(mktemp -d /tmp/cptr-installer-cli.XXXXXXXX)"
+          sudo cp -a oneclick install.sh "$cli_dir/"
+          sudo chown -R root:root "$cli_dir"
+          sudo chmod -R go-w "$cli_dir"
+          # Regression: the private root source stays inaccessible to cptr.
+          sudo chmod 0700 "$cli_dir"
+          if sudo runuser -u cptr -- test -r "$cli_dir/oneclick/verify-database-identity.py"; then exit 1; fi
+          cli="$cli_dir/install.sh"
+          args=("$release" "$node_version" "$node_digest" "$uv_digest")
+          test "$(sudo bash "$cli" --development-installer status "${args[@]}")" = none
+          # Independent process holds the same global lock; status must fail
+          # without publishing a journal. Synchronize with a pipe, not sleeps.
+          sudo python3 -I - "$cli" "${args[@]}" <<'PY'
+          import pathlib, select, subprocess, sys
+          cli, *args = sys.argv[1:]
+          helper = str(pathlib.Path(cli).parent / "oneclick" / "global-installer-lock.py")
+          child_code = "import sys; print('ready', flush=True); sys.stdin.read()"
+          with subprocess.Popen([sys.executable, "-I", helper, "run", sys.executable, "-c", child_code],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+              try:
+                  assert select.select([child.stdout], [], [], 15)[0]
+                  assert child.stdout.readline().strip() == "ready"
+                  result = subprocess.run(["/bin/bash", cli, "--development-installer", "status", *args], capture_output=True, text=True, timeout=15)
+                  assert result.returncode != 0, result.stdout
+                  assert not pathlib.Path("/var/lib/cptr-oneclick/installer.json").exists()
+                  provenance = str(pathlib.Path(cli).parent / "oneclick" / "toolchain-provenance.py")
+                  for action in ("verify", "recover"):
+                      direct = subprocess.run([sys.executable, "-I", provenance, action, "/opt/cptr-toolchain", *args[-2:]], timeout=15)
+                      assert direct.returncode == 75, (action, direct.returncode)
+              finally:
+                  child.stdin.close()
+                  assert child.wait(timeout=15) == 0
+          PY
+          # Qualify normal fresh on 22.04 and actual interrupted fresh on 24.04,
+          # then exercise the public CLI on both operating systems.
+          if [[ "${{ matrix.os }}" == ubuntu-24.04 ]]; then
+            sudo env GITHUB_ACTIONS=true python3 -I tests/installer-host-recovery.py "$cli" "${args[@]}"
+          else
+            sudo bash "$cli" --development-installer fresh "${args[@]}"
+          fi
+          test "$(sudo bash "$cli" --development-installer status "${args[@]}")" = committed
+          sudo bash "$cli" --development-installer resume "${args[@]}"
+          sudo bash "$cli" --development-installer verify "${args[@]}"
+          # Mutate only a disposable fixture, not the built payload; verify
+          # that release-integrity mismatch refuses and does not rewrite state.
+          sudo test ! -e "$release/.integrity-test"
+          sudo install -o root -g root -m 0644 /dev/null "$release/.integrity-test"
+          journal_before="$(sudo sha256sum /var/lib/cptr-oneclick/installer.json)"
+          if sudo bash "$cli" --development-installer verify "${args[@]}"; then exit 1; fi
+          test "$(sudo sha256sum /var/lib/cptr-oneclick/installer.json)" = "$journal_before"
+          sudo rm -- "$release/.integrity-test"
+          # A non-systemd CPTR account process must also block verification.
+          sudo python3 -I - "$cli" "${args[@]}" <<'PY'
+          import select, subprocess, sys
+          cli, *args = sys.argv[1:]
+          code = "import sys; print('ready', flush=True); sys.stdin.read()"
+          with subprocess.Popen(["runuser", "-u", "cptr", "--", sys.executable, "-c", code],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+              try:
+                  assert select.select([child.stdout], [], [], 15)[0]
+                  assert child.stdout.readline().strip() == "ready"
+                  result = subprocess.run(["/bin/bash", cli, "--development-installer", "verify", *args], capture_output=True, text=True, timeout=120)
+                  assert result.returncode != 0, result.stdout
+                  assert "exit status 73" in result.stderr, result.stderr
+              finally:
+                  child.stdin.close()
+                  assert child.wait(timeout=15) == 0
+          PY
+          sudo bash "$cli" --development-installer verify "${args[@]}"
+          if sudo bash "$cli" --development-installer fresh "${args[@]}"; then exit 1; fi
+          if sudo bash "$cli" --development-installer verify "$release" "$node_version" "$(printf '%064d' 0)" "$uv_digest"; then exit 1; fi
+          sudo bash install.sh --install-development-local "$release"
+          sudo bash install.sh --install-development-local "$release"
+          sudo bash install.sh --qualify-local
+          sudo systemctl is-active cptr-backend.service cptr-mcp.service
+      - name: Stop disposable runtime
+        if: always()
+        run: sudo systemctl stop cptr-mcp.service cptr-backend.service || true
+
