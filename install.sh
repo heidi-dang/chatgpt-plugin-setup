@@ -2,7 +2,7 @@
 set -euo pipefail
 # Initial bootstrap: intentionally refuses deployment until release qualification.
 if [[ "${1:-}" == --help ]]; then
-  echo 'CPTR OneClick development bootstrap: --development MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 coordinates non-destructive Ubuntu bootstrap, unprivileged build, seal, and inactive installation without production qualification; --development-flow MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 runs a prebuilt-sealed unified development flow; --development-orchestrate COMMAND runs explicit development stages (build/seal/install/qualify/report); --openai-tunnel prepare RELEASE VERIFIED_ARCHIVE stages a private outbound tunnel, configure RELEASE securely enters distinct credentials and activates it, activate/status RELEASE retry or inspect; --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --resume-host-provisioning resumes the recorded host transaction; --install-development-local RELEASE prepares inactive local installation; --qualify-local tests installed local services; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units; --development-installer MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 runs the development-only transaction (fresh/resume/status/verify).'
+  echo 'CPTR OneClick development bootstrap: --development MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 coordinates non-destructive Ubuntu bootstrap, unprivileged build, seal, and inactive installation without production qualification; --development-flow MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 runs a prebuilt-sealed unified development flow; --development-orchestrate COMMAND runs explicit development stages (build/seal/install/qualify/report); --openai-tunnel prepare RELEASE VERIFIED_ARCHIVE stages a private outbound tunnel, configure RELEASE securely enters distinct credentials and activates it, activate/status RELEASE retry or inspect; --preflight checks host; --stage DIRECTORY MANIFEST builds without activation; --prepare RELEASE TOKEN BUNDLE prepares private service artifacts; --provision-fresh-host provisions an empty development host; --resume-host-provisioning resumes the recorded host transaction; --install-development-local RELEASE prepares inactive local installation; --intelligence-tools ensure-all|verify-all installs/verifies pinned FDX and Pyright; --qualify-local tests installed local services; --initialize-host RELEASE initializes the database; --install-local-units BUNDLE installs inactive qualification units; --development-installer MODE RELEASE NODE_VERSION NODE_SHA256 UV_SHA256 runs the development-only transaction (fresh/resume/status/verify).'
   exit 0
 fi
 base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,6 +16,10 @@ fi
 if [[ "${1:-}" == --prepare ]]; then
   shift
   exec bash "$base/oneclick/prepare.sh" "$@"
+fi
+if [[ "${1:-}" == --intelligence-tools ]]; then
+  shift
+  exec /usr/bin/python3 -I "$base/oneclick/language-tools-runtime.py" "$@"
 fi
 if [[ "${1:-}" == --asus-system-check-access ]]; then
   shift

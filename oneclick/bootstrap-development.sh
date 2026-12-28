@@ -16,7 +16,9 @@ verify_toolchain() {
 }
 if python3 -I "$base/host-provision-transaction.py" --has-journal; then
   verify_toolchain "$@"
-  exec bash "$base/provision-host.sh" --resume-host-provisioning
+  bash "$base/provision-host.sh" --resume-host-provisioning
+  /usr/bin/python3 -I "$base/language-tools-runtime.py" ensure-all
+  exit 0
 else
   journal_status=$?
   [[ "$journal_status" == 1 ]] || exit "$journal_status"
@@ -30,4 +32,5 @@ if [[ ! -e /opt/cptr-toolchain && ! -L /opt/cptr-toolchain ]]; then
 fi
 verify_toolchain "$@"
 bash "$base/provision-host.sh" --fresh-development-host
+/usr/bin/python3 -I "$base/language-tools-runtime.py" ensure-all
 echo 'Base host and toolchain provisioned. Final-path build and runtime activation remain separately gated.'

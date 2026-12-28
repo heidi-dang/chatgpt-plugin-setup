@@ -254,6 +254,12 @@ set -eu
 test "$1" = --fresh-development-host
 DEPS
 printf '#!/bin/bash\nexit 99\n' >"$tmp/bootstrap/acquire-toolchain.sh"
+cat >"$tmp/bootstrap/language-tools-runtime.py" <<'INTEL'
+import pathlib,sys
+assert sys.argv[1:]==["ensure-all"]
+with pathlib.Path(__file__).with_name("intelligence-dispatch").open("a") as out:
+    out.write("ensure-all\n")
+INTEL
 # Journal path exercises resume without real host mutation.
 touch "$tmp/bootstrap/journal"
 # Inject actual fsync failure inside the recovery process, not a fake CLI exit.
@@ -284,6 +290,7 @@ done
 echo 'Persistent recovery fsync failure blocked bootstrap dispatch twice'
 bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$n" "$u"
 test "$(cat "$tmp/bootstrap/dispatch")" = --resume-host-provisioning
+test "$(cat "$tmp/bootstrap/intelligence-dispatch")" = ensure-all
 reject bash "$tmp/bootstrap/bootstrap-development.sh" 22.1.0 "$bad" "$u"
 reject bash "$tmp/bootstrap/bootstrap-development.sh" 22.2.0 "$n" "$u"
 test "$(wc -l < "$tmp/bootstrap/dispatch")" -eq 1

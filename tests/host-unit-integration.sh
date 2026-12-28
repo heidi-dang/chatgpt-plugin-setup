@@ -123,6 +123,11 @@ for cmd in groupadd useradd; do
   printf '#!/bin/bash\nset -e\n%q "$@"\nkill -KILL "$PPID"\n' "$real" > "$tmp/hooks/$cmd"
   chmod 755 "$tmp/hooks/$cmd"
 done
+# This fixture tests host account crash recovery, not network tool acquisition.
+cat >"$tmp/source/language-tools-runtime.py" <<'INTEL'
+import sys
+assert sys.argv[1:]==["ensure-all"]
+INTEL
 rc=0
 PATH="$tmp/hooks:$PATH" bash "$tmp/source/provision-host.sh" --fresh-development-host || rc=$?
 test "$rc" -eq 137

@@ -49,12 +49,14 @@ class Toolchain:
 class Host:
     def verify(self, m):
         python("host-provision-transaction.py", "--verify")
+        python("language-tools-runtime.py", "verify-all")
 
     def apply(self, m):
         result = subprocess.run(["/usr/bin/python3", "-I", str(BASE / "host-provision-transaction.py"), "--has-journal"], pass_fds=inherited_fds())
         if result.returncode not in (0, 1):
             raise subprocess.CalledProcessError(result.returncode, result.args)
         script("provision-host.sh", "--resume-host-provisioning" if result.returncode == 0 else "--fresh-development-host")
+        python("language-tools-runtime.py", "ensure-all")
 
 
 class Database:
