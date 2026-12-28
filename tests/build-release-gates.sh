@@ -44,7 +44,7 @@ cat > "$tmp/bin/uv" <<'MOCK'
 #!/bin/bash
 set -eu
 case "$1" in
-sync) mkdir -p .venv/bin; printf '#!/bin/bash\nexit 0\n' > .venv/bin/python; cp .venv/bin/python .venv/bin/cptr; chmod +x .venv/bin/*;;
+sync) mkdir -m 700 -p .venv/bin "$UV_PYTHON_INSTALL_DIR"; chmod 700 .venv "$UV_PYTHON_INSTALL_DIR" "$PWD"; printf '#!/bin/bash\nexit 0\n' > .venv/bin/python; cp .venv/bin/python .venv/bin/cptr; chmod +x .venv/bin/*;;
 build)
     if [[ "$FAIL_GATE" == wheel ]]; then exit 41; fi
     mkdir -p "$4" cptr/frontend/build

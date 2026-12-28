@@ -327,6 +327,27 @@ def preserve_failed_build(release, builder_uid, *, archive_parent=None, parent_f
         os.close(fd)
 
 
+def repair_private_runtime_modes(controller, release, builder, env):
+    """Resume a successful private-build receipt rejected on UV mode bits only.
+
+    Caller holds the global and release-parent locks and has verified marker,
+    supervision receipt and immutable artifact identity. Repair runs as the
+    original builder; the strict seal scan and subsequent seal remain mandatory.
+    """
+    try:
+        controller.scan_release_for_seal(release, 0)
+    except RuntimeError as error:
+        if str(error) != "Writable release resource":
+            raise
+    else:
+        return
+    checked(["/usr/sbin/runuser", "-u", builder.pw_name, "--",
+             "/usr/bin/python3", "-I", str(BASE / "normalize-build-runtime-modes.py"),
+             str(release)], env={k: v for k, v in env.items()
+                                 if k not in ("CPTR_INSTALLER_LOCK_FD", "CPTR_BUILD_PARENT_FD")})
+    controller.scan_release_for_seal(release, 0)
+
+
 def complete_pending_marker(release, builder_uid, pins, builder_name, *,
                             runner=None, base=None):
     """Finish marker publication for a supervised successful build after a crash.
@@ -622,6 +643,10 @@ def main(argv):
                         else:
                             controller.verify_marker_and_status(
                                 Path(release), pins, {original.pw_uid})
+                if current in ("partial", "built") and mode == "resume":
+                    controller.verify_marker_and_status(Path(release), pins, {original.pw_uid})
+                    controller.verify_built_artifacts(Path(release))
+                    repair_private_runtime_modes(controller, Path(release), original, env)
                 if current == "absent":
                     os.fchown(directory_fd, original.pw_uid, original.pw_gid)
                     os.fsync(directory_fd)

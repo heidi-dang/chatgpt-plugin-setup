@@ -238,6 +238,36 @@ m["preserve_failed_build"](sys.argv[2], os.getuid())
                              {release.name, status.name})
             self.assertTrue((archive / status.name).exists())
 
+    def test_resume_normalizes_only_private_runtime_then_rechecks_strict_scan(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as temp:
+            stage = Path(temp) / "stage"
+            stage.mkdir(mode=0o700)
+            for name in ("computer", "computer/.venv", "python-runtime"):
+                (stage / name).mkdir(mode=0o700)
+            writable = stage / "computer/.venv/dependency.py"
+            writable.write_text("private content")
+            writable.chmod(0o664)
+            controller = Mock()
+            def scan(path, root):
+                if writable.stat().st_mode & 0o022:
+                    raise RuntimeError("Writable release resource")
+                return [], os.getuid()
+            controller.scan_release_for_seal.side_effect = scan
+            user = types.SimpleNamespace(pw_name="builder", pw_uid=os.getuid())
+            def run(command, *, env, pass_fds=()):
+                self.assertEqual(pass_fds, ())
+                self.assertNotIn("CPTR_INSTALLER_LOCK_FD", env)
+                self.assertEqual(command[:4], ["/usr/sbin/runuser", "-u", "builder", "--"])
+                subprocess.run(command[4:], check=True, env=env)
+            with patch.object(module, "checked", side_effect=run):
+                module.repair_private_runtime_modes(controller, stage, user, {"CPTR_INSTALLER_LOCK_FD":"123"})
+                self.assertEqual(writable.stat().st_mode & 0o777, 0o644)
+                controller.scan_release_for_seal.side_effect = RuntimeError("Foreign release resource")
+                with self.assertRaisesRegex(RuntimeError, "Foreign release"):
+                    module.repair_private_runtime_modes(controller, stage, user, {})
+            self.assertEqual(writable.read_text(), "private content")
+
     def test_status_and_verify_do_not_require_host_compatibility_check(self):
         calls = []
         with patch.object(module.os, "geteuid", return_value=0), \

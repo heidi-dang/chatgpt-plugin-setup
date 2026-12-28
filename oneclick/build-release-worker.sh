@@ -19,7 +19,7 @@ extension="$(read_sha EXTENSION_SHA)"
 for cmd in git uv npm node java javac python3; do command -v "$cmd" >/dev/null || exit 69; done
 [[ "$(javac -version 2>&1)" == javac\ 17.* ]] || { echo "Java 17 JDK required" >&2; exit 69; }
 umask 077
-mkdir -- "$stage"
+mkdir -m 700 -- "$stage"
 checkout() {
   git init -q "$2"
   git -C "$2" remote add origin "$1"
@@ -47,6 +47,7 @@ fi
  uv build --wheel --out-dir "$stage/wheels" &&
  python3 -I "$helpers/verify-wheel.py" "$stage/computer" "$stage/wheels" &&
  UV_LINK_MODE=copy uv pip install --python .venv/bin/python --no-deps --reinstall "$stage"/wheels/*.whl &&
+ python3 -I "$helpers/normalize-build-runtime-modes.py" "$stage" &&
  (cd "$stage" && computer/.venv/bin/cptr --help))
 (cd "$stage/plugin" && npm ci && npm run typecheck && npm test && npm run build && CPTR_BACKEND_REPO="$stage/computer" CPTR_EXTENSION_REPO="$stage/extension" npm run check:cross-repo-contract)
 (cd "$stage/extension" && npm ci && npm run check)
