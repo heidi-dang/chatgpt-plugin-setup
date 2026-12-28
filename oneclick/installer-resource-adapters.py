@@ -145,6 +145,36 @@ def walk_error(error):
     raise error
 
 
+def regular_identity(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid,
+            info.st_gid, info.st_nlink, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def hash_regular(path, expected):
+    # Open exactly the regular inode inspected by the caller. Never follow a
+    # replacement link or block on a substituted FIFO. Preserve the canonical
+    # digest format and verify content on every call, without a stat-only cache.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or regular_identity(before) != regular_identity(expected):
+            raise ValueError("Release resource changed before hashing")
+        if hasattr(hashlib, "file_digest"):
+            h = hashlib.file_digest(stream, "sha256")
+        else:
+            # Ubuntu 22.04 system Python 3.10 has no file_digest.
+            h = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1048576), b""):
+                h.update(chunk)
+        after = os.fstat(stream.fileno())
+        if regular_identity(after) != regular_identity(before):
+            raise ValueError("Release resource changed during hashing")
+        if regular_identity(path.lstat()) != regular_identity(before):
+            raise ValueError("Release resource replaced during hashing")
+        return h.hexdigest()
+
+
 def artifact_digest(release, uid=0):
     """Bind staged content, excluding the separately verified generated bundle."""
     release = Path(release).absolute()
@@ -177,11 +207,7 @@ def artifact_digest(release, uid=0):
                 identity = (info.st_dev, info.st_ino)
                 count, total = links.get(identity, (0, info.st_nlink))
                 links[identity] = (count + 1, total)
-                h = hashlib.sha256()
-                with path.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(1048576), b""):
-                        h.update(chunk)
-                value = ["file", stat.S_IMODE(info.st_mode), h.hexdigest()]
+                value = ["file", stat.S_IMODE(info.st_mode), hash_regular(path, info)]
             else:
                 raise ValueError("Unsupported release resource")
             digest.update(json.dumps([str(path.relative_to(release)), value], separators=(",", ":")).encode() + b"\\n")

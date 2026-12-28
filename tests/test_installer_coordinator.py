@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("installer", Path(__file__).resolve().parents[1] / "oneclick/installer-coordinator.py")
 mod = importlib.util.module_from_spec(spec)
@@ -157,6 +157,69 @@ class ArtifactTests(unittest.TestCase):
         (self.release / "link").symlink_to("../outside")
         with self.assertRaisesRegex(ValueError, "External"):
             self.hash()
+
+    def test_replaced_regular_file_is_not_followed_during_hash(self):
+        original_lstat = Path.lstat
+        outside = self.parent / "foreign"
+        outside.write_text("original")
+        replaced = False
+        def substitute(path, *args, **kwargs):
+            nonlocal replaced
+            info = original_lstat(path, *args, **kwargs)
+            if path == self.payload and not replaced:
+                replaced = True
+                path.unlink()
+                path.symlink_to(outside)
+            return info
+        with patch.object(Path, "lstat", substitute):
+            with self.assertRaises((ValueError, OSError)):
+                self.hash()
+        self.assertTrue(replaced)
+
+    def test_canonical_digest_matches_existing_serialization(self):
+        import hashlib
+        import json
+        (self.release / "z").write_bytes(b"Z")
+        (self.release / "a").mkdir()
+        (self.release / "a" / "item").write_bytes(b"I")
+        (self.release / "link").symlink_to("payload")
+        records = [
+            ("a", ["dir", 0o755]),
+            ("link", ["link", "payload"]),
+            ("payload", ["file", 0o644, hashlib.sha256(b"original").hexdigest()]),
+            ("z", ["file", 0o644, hashlib.sha256(b"Z").hexdigest()]),
+            ("a/item", ["file", 0o644, hashlib.sha256(b"I").hexdigest()]),
+        ]
+        expected = hashlib.sha256()
+        for name, value in records:
+            expected.update(json.dumps([name, value], separators=(",", ":")).encode() + b"\\n")
+        self.assertEqual(self.hash(), expected.hexdigest())
+
+    def test_runtime_without_file_digest_keeps_canonical_hash(self):
+        import hashlib
+        expected = self.hash()
+        if not hasattr(hashlib, "file_digest"):
+            self.assertEqual(self.hash(), expected)
+            return
+        implementation = hashlib.file_digest
+        del hashlib.file_digest
+        try:
+            self.assertEqual(self.hash(), expected)
+        finally:
+            hashlib.file_digest = implementation
+
+    def test_in_place_write_during_hash_is_rejected(self):
+        import hashlib
+        if not hasattr(hashlib, "file_digest"):
+            self.skipTest("file_digest unavailable on system Python")
+        original = hashlib.file_digest
+        def mutate(stream, algorithm):
+            result = original(stream, algorithm)
+            self.payload.write_text("changed during hash")
+            return result
+        with patch.object(hashlib, "file_digest", mutate):
+            with self.assertRaisesRegex(ValueError, "changed during hashing"):
+                self.hash()
 
     def test_external_hardlink_refused(self):
         os.link(self.payload, self.parent / "outside")
