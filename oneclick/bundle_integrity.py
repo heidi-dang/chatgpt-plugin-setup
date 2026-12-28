@@ -10,6 +10,26 @@ FILES = ("backend.env", "mcp.env", "STATUS", "tunnel.zip", "tunnel-client",
          "units/cptr-backend.service", "units/cptr-mcp.service")
 RECORD = "integrity.json"
 
+def prebuilt_binding(release):
+    """Authenticate the protected publication record for privileged consumers."""
+    import runpy
+    base = Path(__file__).resolve().parent
+    orch = runpy.run_path(str(base / "development-orchestrator.py"))["DevelopmentOrchestrator"](base)
+    orch.require_privileged()
+    orch.check_trusted_source()
+    orch.require_state_dir()
+    pins = orch.read_manifest(base / "releases.env", require_root_owned=True)
+    evidence = orch.state_dir / ("sealed-prebuilt-" + release.name)
+    if not os.path.lexists(evidence):
+        raise ValueError("Missing authenticated publication evidence")
+    return orch.validate_sealed_release(release, pins)
+
+def build_binding(release):
+    evidence = Path("/var/lib/cptr-oneclick") / ("sealed-prebuilt-" + release.name)
+    if os.path.lexists(evidence) or not (release / "build-complete").is_file():
+        return "authenticated_prebuilt:" + prebuilt_binding(release)
+    return hashlib.sha256((release / "build-complete").read_bytes()).hexdigest()
+
 def snapshot(release, bundle, uid):
     entries = {}
     for path in (bundle, *bundle.rglob("*")):
@@ -34,7 +54,7 @@ def snapshot(release, bundle, uid):
     if set(entries) != set(FILES):
         raise ValueError("Incomplete or unexpected bundle contents")
     return {"version": 1, "release": str(release.resolve()),
-            "build": hashlib.sha256((release/"build-complete").read_bytes()).hexdigest(),
+            "build": build_binding(release),
             "files": entries}
 
 def sync_dir(path):
@@ -65,6 +85,8 @@ def verify(release, bundle, uid=0):
 if __name__ == "__main__":
     if sys.argv[1] == "seal":
         seal(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1] == "validate-prebuilt":
+        prebuilt_binding(Path(sys.argv[2]))
     elif sys.argv[1] == "sync":
         sync_dir(Path(sys.argv[2]))
     else:

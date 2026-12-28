@@ -13,7 +13,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def probe(env_path):
     env = dict(line.split("=", 1) for line in Path(env_path).read_text().splitlines())
-    url = "http://127.0.0.1:8787/mcp"
+    port = int(env["PORT"])
+    if not 1024 <= port <= 65535 or env.get("HOST") != "127.0.0.1":
+        raise ValueError("Invalid MCP loopback listener")
+    url = f"http://127.0.0.1:{port}/mcp"
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     def request(method, params, ident=None, authenticated=True):

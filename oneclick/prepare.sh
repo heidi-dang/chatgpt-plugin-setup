@@ -39,10 +39,36 @@ if stat.S_IMODE(os.fstat(9).st_mode) != 0o600:
 PY
 dest="$parent/$name"
 [[ ! -e "$dest" && ! -L "$dest" ]] || exit 73
-tmp="$(mktemp -d "$parent/.prepare.XXXXXXXX")"
-trap 'rm -rf -- "$tmp"' EXIT
-bash "$base/render-services.sh" "$release" "$tmp/units"
-python3 "$base/render-mcp-env.py" "$token" "$tmp/mcp.env"
+# Stage on the destination filesystem but outside a sealed release directory
+# whenever a trusted sibling parent is available. A SIGKILL must never leave a
+# partial .prepare directory inside the release content binding.
+staging_parent="$parent"
+candidate="$(dirname -- "$parent")"
+if [[ "$candidate" != "/" && -d "$candidate" && ! -L "$candidate" && -O "$candidate" && -w "$candidate" ]] \
+   && [[ -z "$(find "$candidate" -maxdepth 0 -perm /022 -print)" ]] \
+   && [[ "$(stat -c %d -- "$candidate")" == "$(stat -c %d -- "$parent")" ]]; then
+  staging_parent="$candidate"
+fi
+tmp="$(mktemp -d "$staging_parent/.prepare.XXXXXXXX")"
+cleanup() {
+  if [[ -n "${tmp:-}" && -d "$tmp" && ! -L "$tmp" ]]; then
+    rm -rf -- "$tmp"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+backend_port=8000
+mcp_port=8787
+if [[ "${4:-}" == --root-local-qualification ]]; then
+  # Durable port assignment must precede bundle sealing; recovery reuses it.
+  python3 -I "$base/host-ports.py" allocate
+  backend_port="$(python3 -I "$base/host-ports.py" get backend)"
+  mcp_port="$(python3 -I "$base/host-ports.py" get mcp)"
+fi
+bash "$base/render-services.sh" "$release" "$tmp/units" "$backend_port"
+python3 "$base/render-mcp-env.py" "$token" "$tmp/mcp.env" "$backend_port" "$mcp_port"
 printf 'CPTR_DATA_DIR=/var/lib/cptr/data\n' > "$tmp/backend.env"
 chmod 0600 "$tmp/backend.env"
 if [[ "${4:-}" == --offline-test ]]; then

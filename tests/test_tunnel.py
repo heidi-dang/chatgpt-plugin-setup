@@ -56,7 +56,7 @@ class TunnelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "units").mkdir()
-            (root / "mcp.env").write_text("MCP_ACCESS_TOKEN=" + "a" * 64 + "\n")
+            (root / "mcp.env").write_text("HOST=127.0.0.1\nPORT=18787\nMCP_ACCESS_TOKEN=" + "a" * 64 + "\n")
             key = "sk-" + "b" * 40
             tunnel = "tunnel_" + "c" * 32
             with self.assertRaises(ValueError):
@@ -69,6 +69,7 @@ class TunnelTests(unittest.TestCase):
             configure(root, tunnel, key)
             profile = json.loads((root / "tunnel.yaml").read_text())
             self.assertEqual(profile["control_plane"]["api_key"], "file:" + str(root / "runtime.key"))
+            self.assertEqual(profile["mcp"]["server_urls"][0]["url"], "http://127.0.0.1:18787/mcp")
             self.assertNotIn(key, (root / "tunnel.yaml").read_text())
             for name in ("runtime.key", "mcp.header", "tunnel.yaml"):
                 self.assertEqual(stat.S_IMODE((root / name).stat().st_mode), 0o600)

@@ -63,7 +63,7 @@ class ProbeTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp, patch.object(probe.urllib.request, "Request", local_request):
                 env = Path(tmp) / "mcp.env"
-                env.write_text("MCP_ACCESS_TOKEN=" + "a" * 64 + "\n")
+                env.write_text("HOST=127.0.0.1\nPORT=8787\nMCP_ACCESS_TOKEN=" + "a" * 64 + "\n")
                 Handler.mode = "normal"
                 probe.probe(env)
                 Handler.mode = "open"

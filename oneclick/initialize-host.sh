@@ -13,7 +13,10 @@ release="$(realpath -e -- "$1")"
   echo 'Release path is outside the approved /opt/cptr/releases layout' >&2
   exit 65
 }
-[[ -f "$release/build-complete" && -x "$release/computer/.venv/bin/python" ]] || exit 66
+[[ -x "$release/computer/.venv/bin/python" ]] || exit 66
+if [[ ! -f "$release/build-complete" || -e "/var/lib/cptr-oneclick/sealed-prebuilt-${release##*/}" ]]; then
+  /usr/bin/python3 -I "$base/bundle_integrity.py" validate-prebuilt "$release"
+fi
 python3 -I "$base/host-provision-transaction.py" --verify
 [[ -d /var/lib/cptr-oneclick && ! -L /var/lib/cptr-oneclick && "$(stat -c '%u:%a' /var/lib/cptr-oneclick)" == 0:700 ]] || {
   echo 'Host state directory is not root-owned mode 0700' >&2

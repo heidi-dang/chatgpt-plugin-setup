@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Render service artifacts only. No privileged writes or activation.
-[[ $# == 2 ]] || { echo 'Usage: render-services.sh RELEASE_DIRECTORY OUTPUT_DIRECTORY' >&2; exit 64; }
+[[ $# == 2 || $# == 3 ]] || { echo 'Usage: render-services.sh RELEASE_DIRECTORY OUTPUT_DIRECTORY [BACKEND_PORT]' >&2; exit 64; }
+backend_port="${3:-8000}"
+[[ "$backend_port" =~ ^[0-9]{4,5}$ ]] && (( backend_port >= 1024 && backend_port <= 65535 )) || exit 65
 release="$(realpath -e -- "$1")"
 [[ "$release" =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 65
-[[ -f "$release/build-complete" && -x "$release/computer/.venv/bin/cptr" && -f "$release/plugin/dist/server/index.js" ]] || exit 66
+[[ -x "$release/computer/.venv/bin/cptr" && -f "$release/plugin/dist/server/index.js" ]] || exit 66
 [[ ! -e "$2" && ! -L "$2" ]] || exit 73
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -f "$release/build-complete" || -e "/var/lib/cptr-oneclick/sealed-prebuilt-${release##*/}" ]]; then
+  /usr/bin/python3 -I "$base/bundle_integrity.py" validate-prebuilt "$release"
+fi
 node="$(python3 -I "$base/node_runtime.py")"
 umask 077
 mkdir -m 0700 -- "$2"
@@ -21,7 +26,7 @@ Group=cptr
 WorkingDirectory=$release/computer
 Environment=CPTR_DATA_DIR=/var/lib/cptr/data
 EnvironmentFile=/etc/cptr/backend.env
-ExecStart=$release/computer/.venv/bin/cptr run --host 127.0.0.1 --port 8000 --headless
+ExecStart=$release/computer/.venv/bin/cptr run --host 127.0.0.1 --port $backend_port --headless
 Restart=on-failure
 RestartSec=5
 UMask=0077

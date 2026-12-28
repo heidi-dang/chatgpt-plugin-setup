@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Explicit fresh development installation; no production enablement.
+# Non-destructive Ubuntu development bootstrap; never activate unrelated services.
 [[ $# == 3 && "$(id -u)" == 0 ]] || exit 64
 [[ "$1" =~ ^22\.[0-9]+\.[0-9]+$ && "$2" =~ ^[a-f0-9]{64}$ && "$3" =~ ^[a-f0-9]{64}$ ]] || exit 65
 base="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,7 +24,7 @@ fi
 for p in /opt/cptr /etc/cptr /var/lib/cptr; do
   [[ ! -e "$p" && ! -L "$p" ]] || exit 73
 done
-bash "$base/provision-dependencies.sh" --fresh-development-host
+bash "$base/provision-dependencies.sh" --existing-ubuntu-host
 if [[ ! -e /opt/cptr-toolchain && ! -L /opt/cptr-toolchain ]]; then
   bash "$base/acquire-toolchain.sh" "$@"
 fi

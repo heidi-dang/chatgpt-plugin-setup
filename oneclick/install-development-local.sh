@@ -21,12 +21,21 @@ python3 -I "$base/host-provision-transaction.py" --verify
 umask 077
 exec 8>>/var/lib/cptr-oneclick/orchestrate.lock
 flock -n 8 || exit 75
+python3 -I "$base/cleanup-token-staging.py"
 [[ ! -L "$release/bundle" ]] || exit 65
 if [[ -z "$mode" ]]; then
   bash "$base/initialize-host.sh" "$release"
 fi
 tmp="$(mktemp -d /var/lib/cptr-oneclick/token.XXXXXXXX)"
-trap 'rm -rf -- "$tmp"' EXIT
+cleanup() {
+  if [[ -n "${tmp:-}" && -d "$tmp" && ! -L "$tmp" ]]; then
+    rm -rf -- "$tmp"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # Read as the service account, never follow a service-owned path as root.
 runuser -u cptr -- python3 -I -c 'import os,stat,sys,re
 fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)

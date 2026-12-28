@@ -6,20 +6,54 @@ import json
 import os
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import tempfile
 import sys
 import time
 
 
+def _cleanup_status_temps(path):
+    # A SIGKILL during an earlier atomic status write can leave a private temp
+    # file in the delegated release parent. Remove only exact private temps
+    # owned by this builder so the parent remains sealable on a later attempt.
+    prefix = "." + path.name + ".tmp-"
+    parent_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in os.listdir(parent_fd):
+            if not name.startswith(prefix):
+                continue
+            info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                raise RuntimeError("Untrusted stale status temporary file")
+            os.unlink(name, dir_fd=parent_fd)
+        os.fsync(parent_fd)
+    finally:
+        os.close(parent_fd)
+
+
 def record(path, result):
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+    _cleanup_status_temps(path)
+    with tempfile.NamedTemporaryFile(
+            mode="w", dir=path.parent, prefix="." + path.name + ".tmp-",
+            delete=False) as stream:
         json.dump(result, stream)
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
         temporary = stream.name
-    os.replace(temporary, path)
+    try:
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            info = os.lstat(temporary)
+            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                    and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600):
+                os.unlink(temporary)
+        except OSError:
+            pass
+        raise
     fd = os.open(path.parent, os.O_DIRECTORY)
     try:
         os.fsync(fd)
@@ -27,11 +61,19 @@ def record(path, result):
         os.close(fd)
 
 
+def process_identity(pid):
+    # /proc stat comm may contain spaces or closing parentheses.
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return {"pid": pid, "start_ticks": int(fields[19]),
+            "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip()}
+
+
 def run(path, timeout, command):
     # Reserve the status path exclusively; never overwrite an earlier run.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     os.close(fd)
-    record(path, {"state": "starting"})
+    record(path, {"state": "starting",
+                  "supervisor": process_identity(os.getpid())})
     interrupted = []
     def stop(signum, frame):
         interrupted.append(signum)
@@ -50,7 +92,13 @@ def run(path, timeout, command):
         control_read = None
         os.close(result_write)
         result_write = None
-        record(path, {"state": "running", "pid": child.pid})
+        record(path, {"state": "running", "pid": child.pid,
+                      "supervisor": process_identity(os.getpid()),
+                      "guardian": process_identity(child.pid)})
+        try:
+            os.write(control_write, b"G")
+        except OSError:
+            pass
         deadline = time.monotonic() + timeout
         while child.poll() is None and not interrupted and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -103,7 +151,7 @@ if __name__ == "__main__":
     if args.wrapper_pid is not None:
         # Arm before checking identity: covers death before and during setup.
         libc = ctypes.CDLL(None, use_errno=True)
-        if libc.prctl(1, signal.SIGKILL, 0, 0, 0) != 0:
+        if libc.prctl(1, signal.SIGTERM, 0, 0, 0) != 0:
             raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG")
         if os.getppid() != args.wrapper_pid:
             raise SystemExit(125)

@@ -4,6 +4,7 @@ import stat
 import sys
 import hmac
 import os
+import re
 import importlib.util
 spec = importlib.util.spec_from_file_location("bundle_integrity", pathlib.Path(__file__).with_name("bundle_integrity.py"))
 integrity = importlib.util.module_from_spec(spec)
@@ -29,10 +30,24 @@ def validate(release, token, uid=0):
     lines = [line for line in env.read_bytes().splitlines() if line.startswith(b"CPTR_API_TOKEN=")]
     if len(lines) != 1 or not hmac.compare_digest(lines[0]+b"\n", token.read_bytes()):
         raise ValueError("Recovery credential mismatch")
+    # Bind executable port to the sealed MCP backend URL, never to a
+    # hardcoded port that may be occupied on an existing Ubuntu machine.
+    fields = [line.decode('ascii') for line in env.read_bytes().splitlines()]
+    urls = [line.split('=', 1)[1] for line in fields if line.startswith('CPTR_BASE_URL=')]
+    ports = [line.split('=', 1)[1] for line in fields if line.startswith('PORT=')]
+    hosts = [line.split('=', 1)[1] for line in fields if line.startswith('HOST=')]
+    if len(urls) != 1 or len(ports) != 1 or hosts != ['127.0.0.1']:
+        raise ValueError('Missing or ambiguous port binding in recovery bundle')
+    match = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{4,5})', urls[0])
+    if (not match or not 1024 <= int(match.group(1)) <= 65535
+            or not ports[0].isdecimal() or not 1024 <= int(ports[0]) <= 65535
+            or int(match.group(1)) == int(ports[0])):
+        raise ValueError('Invalid recovery bundle port binding')
+    backend_port = int(match.group(1))
     node = str(node_runtime.resolve_node_runtime())
     for name, executable in (("cptr-backend", "computer/.venv/bin/cptr"), ("cptr-mcp", "plugin/dist/server/index.js")):
         unit = (bundle / "units" / (name + ".service")).read_text()
-        expected = ("ExecStart=" + str(release / executable) + " run --host 127.0.0.1 --port 8000 --headless" if name == "cptr-backend" else "ExecStart=" + node + " " + str(release / executable))
+        expected = ("ExecStart=" + str(release / executable) + f" run --host 127.0.0.1 --port {backend_port} --headless" if name == "cptr-backend" else "ExecStart=" + node + " " + str(release / executable))
         if [line for line in unit.splitlines() if line.strip().startswith("ExecStart=")] != [expected]:
             raise ValueError("Recovery release mismatch")
 

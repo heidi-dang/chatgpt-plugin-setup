@@ -91,6 +91,15 @@ def trusted(path):
 def release_tuple(release):
     for path in (Path("/opt"), Path("/opt/cptr"), Path("/opt/cptr/releases"), release):
         trusted(path)
+    evidence = Path("/var/lib/cptr-oneclick") / ("sealed-prebuilt-" + release.name)
+    if os.path.lexists(evidence):
+        module = runpy.run_path(str(BASE / "development-orchestrator.py"))
+        orch = module["DevelopmentOrchestrator"](BASE, "/", 0, 0, privileged=True)
+        orch.check_trusted_source()
+        orch.require_state_dir()
+        pins = orch.read_manifest(BASE / "releases.env", require_root_owned=True)
+        orch.validate_sealed_release(release, pins)
+        return orch._tuple_from_pins(pins)
     marker = release / "build-complete"
     info = marker.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_nlink != 1:

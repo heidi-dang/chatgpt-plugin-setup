@@ -587,16 +587,45 @@ os._exit(91)
             pins={k.lower().removesuffix("_sha"):v for k,v in PINS.items()}
             platform="ubuntu-24.04-amd64"
             blobs={"release.tar.gz":payload,"qualification.json":json.dumps(dict(qualified=True,sources=pins,platform=platform,release_sha256=hashlib.sha256(payload).hexdigest())).encode(),"sbom.json":b'{"bomFormat":"CycloneDX","components":[{"name":"fixture"}]}'}
-            raw=json.dumps(dict(version=1,platform=platform,sources=pins,qualified=True,artifacts=[dict(name=n,url="https://example.invalid/"+n,size=len(b),sha256=hashlib.sha256(b).hexdigest()) for n,b in blobs.items()])).encode()
-            sig=sign("dgst","-sha256","-sign",path,data=raw)
-            class Response(io.BytesIO):
-                status=200
-                headers={}
-            class Opener:
-                def open(self,request,timeout):
-                    return Response(blobs[request.full_url.rsplit("/",1)[-1]])
+            import http.server
+            from artifact_test_support import tls_server
+            requests = []
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+                def do_GET(self):
+                    name = self.path.lstrip("/")
+                    if name not in blobs:
+                        self.send_error(404)
+                        return
+                    requests.append(name)
+                    data = blobs[name]
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
             orch=self.orchestrator()
-            with patch("platform.freedesktop_os_release",return_value={"ID":"ubuntu","VERSION_ID":"24.04"}),patch("platform.machine",return_value="x86_64"),patch("urllib.request.build_opener",return_value=Opener()):
+            with tls_server(Handler) as port, patch("platform.freedesktop_os_release",return_value={"ID":"ubuntu","VERSION_ID":"24.04"}),patch("platform.machine",return_value="x86_64"):
+                raw=json.dumps(dict(version=1,platform=platform,sources=pins,qualified=True,artifacts=[dict(name=n,url=f"https://127.0.0.1:{port}/"+n,size=len(b),sha256=hashlib.sha256(b).hexdigest()) for n,b in blobs.items()])).encode()
+                sig=sign("dgst","-sha256","-sign",path,data=raw)
+                # The private cross-device fixture mounts a real tmpfs at the
+                # release destination. Refuse an impossible expansion budget
+                # on that filesystem before any transfer or extraction.
+                target_parent = self.release_path().parent
+                if target_parent.stat().st_dev != self.state_dir.stat().st_dev:
+                    capacity_cache = self.state_dir / "capacity-cache"
+                    capacity_cache.mkdir(mode=0o700)
+                    space = os.statvfs(target_parent)
+                    impossible = space.f_bavail * space.f_frsize + 1
+                    downloader = orch._load_path("capacity_download", "artifact-download.py")
+                    with self.assertRaisesRegex(ValueError, "Insufficient staging disk space"):
+                        downloader.prepare_authenticated(
+                            capacity_cache, target_parent / "oversize", raw, sig, pub,
+                            hashlib.sha256(pub).hexdigest(), pins, max_bytes=impossible,
+                        )
+                    self.assertEqual(requests, [])
+                    self.assertEqual(list(capacity_cache.iterdir()), [])
+                    self.assertFalse((target_parent / "oversize").exists())
                 for attempt in range(2):
                     stage=Path(orch.prepare_prebuilt(str(self.release_path()),raw,sig))
                     receipt=json.loads((stage/"preparation.json").read_text())
@@ -613,12 +642,115 @@ os._exit(91)
                     self.assertEqual((stage/"release/computer/.venv/bin/python").read_bytes(),b"abc")
                     self.assertFalse(self.release_path().exists())
                     self.assertEqual(all(t["cache_hit"] for t in receipt["transfers"]),bool(attempt))
+                    self.assertEqual(sorted(requests), sorted(blobs))
+                # A separate installer process must exclude both authenticated
+                # preparation/extraction and publication, not just downloads.
+                lock_code = ("import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDWR); "
+                             "fcntl.flock(fd,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.read()")
+                holder = subprocess.Popen(
+                    [sys.executable, "-c", lock_code, str(orch.global_lock_path)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                )
+                try:
+                    self.assertTrue(select.select([holder.stdout], [], [], 10)[0])
+                    self.assertEqual(holder.stdout.readline().strip(), "ready")
+                    before = sorted(p.name for p in self.state_dir.iterdir())
+                    for operation in (
+                        lambda: orch.prepare_prebuilt(str(self.release_path("concurrent")), raw, sig),
+                        lambda: orch.publish_prebuilt(stage, str(self.release_path())),
+                    ):
+                        with self.assertRaises(MODULE.OrchestrationError) as locked:
+                            operation()
+                        self.assertEqual(locked.exception.code, 75)
+                    self.assertEqual(sorted(p.name for p in self.state_dir.iterdir()), before)
+                    self.assertFalse(self.release_path().exists())
+                    self.assertFalse(self.release_path("concurrent").exists())
+                    self.assertEqual(sorted(requests), sorted(blobs))
+                finally:
+                    holder.stdin.close()
+                    holder.wait(timeout=10)
+                    holder.stdout.close()
+                # Exercise real signature verification, not a mocked verifier.
+                (stage/"manifest.sig").write_bytes(b"forged")
+                with self.assertRaises((ValueError, MODULE.OrchestrationError)):
+                    orch.publish_prebuilt(stage,str(self.release_path()))
+                self.assertFalse(self.release_path().exists())
+                (stage/"manifest.sig").write_bytes(sig)
+                with self.assertRaises(MODULE.OrchestrationError):
+                    orch.publish_prebuilt(stage,str(self.release_path("wrong-destination")))
+                self.assertFalse(self.release_path("wrong-destination").exists())
+                forged = dict(receipt, provenance="source_build")
+                (stage/"preparation.json").write_text(json.dumps(forged))
+                with self.assertRaises(MODULE.OrchestrationError):
+                    orch.publish_prebuilt(stage,str(self.release_path()))
+                (stage/"preparation.json").write_text(json.dumps(receipt))
+                # Kill only the isolated fixture child after the actual rename.
+                import signal
+                # Recreate the same isolated orchestrator in a fresh interpreter;
+                # never fork the threaded TLS fixture.
+                program = """
+import importlib.util,os,signal,sys
+from pathlib import Path
+from unittest.mock import patch
+spec=importlib.util.spec_from_file_location("orchestrator",sys.argv[1])
+module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+orch=module.DevelopmentOrchestrator(Path(sys.argv[2]),Path(sys.argv[3]),int(sys.argv[4]),int(sys.argv[5]),privileged=True)
+original=orch.verify_prebuilt_stage
+def interrupted(*args,**kwargs):
+    if kwargs.get("published"):
+        os.kill(os.getpid(),signal.SIGKILL)
+    return original(*args,**kwargs)
+with patch.object(orch,"verify_prebuilt_stage",side_effect=interrupted),patch("platform.freedesktop_os_release",return_value={"ID":"ubuntu","VERSION_ID":"24.04"}),patch("platform.machine",return_value="x86_64"):
+    orch.publish_prebuilt(Path(sys.argv[6]),sys.argv[7])
+raise SystemExit(91)
+"""
+                child = subprocess.run([sys.executable,"-c",program,str(ONECLICK/"development-orchestrator.py"),
+                                        str(self.base),str(self.host),str(self.uid),str(self.gid),
+                                        str(stage),str(self.release_path())],timeout=20)
+                self.assertEqual(child.returncode,-signal.SIGKILL)
+                self.assertTrue(self.release_path().is_dir())
                 published=Path(orch.publish_prebuilt(stage,str(self.release_path())))
                 self.assertEqual(published,self.release_path())
+                # Replay after publication must authenticate the existing release.
+                self.assertEqual(orch.publish_prebuilt(stage,str(published)),str(published))
+                (stage/"manifest.sig").write_bytes(b"forged")
+                with self.assertRaises((ValueError, MODULE.OrchestrationError)):
+                    orch.publish_prebuilt(stage,str(published))
+                (stage/"manifest.sig").write_bytes(sig)
+
                 self.assertEqual(orch.adapter_module().artifact_digest(published,orch.root_uid),receipt["artifact_digest"])
                 self.assertFalse((published/"build-complete").exists())
                 self.assertTrue((stage/"manifest.sig").exists())
                 self.assertEqual(orch.validate_sealed_release(published,PINS),receipt["artifact_digest"])
+                # Redirect only host location and constructor boundaries.
+                # Both consumers still execute the actual signature verifier.
+                adapter = runpy.run_path(str(self.base/"installer-resource-adapters.py"))
+                shutil.copyfile(ONECLICK/"bundle_integrity.py", self.base/"bundle_integrity.py")
+                (self.base/"bundle_integrity.py").chmod(0o600)
+                integrity = runpy.run_path(str(self.base/"bundle_integrity.py"))
+                def fixture_path(value):
+                    value = Path(value)
+                    if str(value) in ("/opt", "/opt/cptr", "/opt/cptr/releases", "/var/lib/cptr-oneclick"):
+                        return self.host / str(value).lstrip("/")
+                    return value
+                from unittest.mock import patch as mock_patch
+                adapter_globals = adapter["release_tuple"].__globals__
+                integrity_globals = integrity["prebuilt_binding"].__globals__
+                original_run_path = runpy.run_path
+                def fixture_run_path(path, *args, **kwargs):
+                    if Path(path).name == "development-orchestrator.py":
+                        return {"DevelopmentOrchestrator": lambda *a, **k: orch}
+                    return original_run_path(path, *args, **kwargs)
+                with mock_patch.dict(adapter_globals, {"Path": fixture_path, "trusted": orch.check_release_parents}), mock_patch.dict(integrity_globals, {"Path": fixture_path}), mock_patch("runpy.run_path", side_effect=fixture_run_path):
+                    # The adapter's ownership check is mapped to the fixture UID.
+                    with mock_patch.dict(adapter_globals, {"trusted": lambda path: self.assertEqual(path.stat().st_uid, self.uid)}):
+                        self.assertEqual(adapter["release_tuple"](published), TUPLE)
+                        self.assertEqual(integrity["build_binding"](published), "authenticated_prebuilt:"+receipt["artifact_digest"])
+                        (stage/"manifest.sig").write_bytes(b"forged")
+                        for consumer in (adapter["release_tuple"], integrity["build_binding"]):
+                            with self.assertRaises((ValueError, MODULE.OrchestrationError)):
+                                consumer(published)
+                        (stage/"manifest.sig").write_bytes(sig)
                 (published/"computer/.venv/bin/python").write_bytes(b"mutated")
                 with self.assertRaises(MODULE.OrchestrationError):
                     orch.validate_sealed_release(published,PINS)
@@ -708,8 +840,7 @@ os._exit(91)
         self.assertEqual(orch.adapter_module().artifact_digest(release, self.uid), expected)
         self.assertTrue((candidate / "computer/.venv/bin/python").exists())
         with patch.object(orch, "verify_prebuilt_stage", return_value={"artifact_digest": expected}):
-            with self.assertRaises(FileExistsError):
-                orch.publish_prebuilt(candidate.parent, str(release))
+            self.assertEqual(orch.publish_prebuilt(candidate.parent, str(release)), str(release))
 
     def test_prebuilt_cross_device_real_tmpfs_publication(self):
         """Real EXDEV source on tmpfs, using private test trees only."""
@@ -1117,6 +1248,18 @@ os._exit(91)
                 "unsafe", "/opt/cptr/releases/test", NODE, NODE_DIGEST, UV_DIGEST
             )
         self.assertEqual(error.exception.code, 64)
+
+    def test_prebuilt_cli_guards(self):
+        for command, args in (("prepare-prebuilt", ["release", "manifest", "signature"]),
+                              ("publish-prebuilt", ["stage", "release"])):
+            self.assertEqual(MODULE.parse_args([command, *args]), (command, args))
+            with self.assertRaises(MODULE.OrchestrationError):
+                MODULE.parse_args([command, *args[:-1]])
+            if os.geteuid() != 0:
+                result = subprocess.run(["/bin/bash", str(REPO / "install.sh"),
+                    "--development-orchestrate", command, *args],
+                    capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 77)
 
     def test_cli_dispatch_and_usage(self):
         result = subprocess.run(

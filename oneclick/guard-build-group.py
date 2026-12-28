@@ -20,7 +20,19 @@ def run(control, result, command):
     child = None
     rc = 125
     try:
-        if not poll.poll(0):
+        # Wait for the supervisor's explicit GO byte after it has durably
+        # recorded our process identity. EOF means the supervisor died before
+        # release, so no worker is ever started in that window.
+        go = b""
+        while not stopped:
+            try:
+                go = os.read(control, 1)
+                break
+            except InterruptedError:
+                continue
+            except OSError:
+                break
+        if go == b"G" and not stopped:
             child = subprocess.Popen(command, close_fds=True)
             while not stopped and not poll.poll(100):
                 if child.poll() is not None:

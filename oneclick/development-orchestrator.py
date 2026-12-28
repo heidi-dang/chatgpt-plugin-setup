@@ -747,12 +747,22 @@ class DevelopmentOrchestrator:
             self.require_state_dir()
             self.check_release_parents(release, self.root_uid)
             staging = Path(staging)
+            evidence = self.state_dir / ("sealed-prebuilt-" + release.name)
+            # A crash after rename can leave a complete release and durable intent.
+            # Only the exact authenticated intent may be replayed; never replace.
+            if os.path.lexists(release):
+                if not os.path.lexists(evidence):
+                    raise FileExistsError(str(release))
+                if self._read_bounded(evidence, self.root_uid, {self.root_uid}, 128).decode("ascii") != staging.name:
+                    raise FileExistsError(str(release))
+                self.verify_prebuilt_stage(staging, release, published=True)
+                sync_dir(release.parent)
+                sync_dir(staging)
+                sync_dir(self.state_dir)
+                return str(release)
             receipt = self.verify_prebuilt_stage(staging, release)
             candidate = staging / "release"
             # Keep the protected evidence outside the release content digest.
-            if os.path.lexists(release):
-                raise FileExistsError(str(release))
-            evidence = self.state_dir / ("sealed-prebuilt-" + release.name)
             if os.path.lexists(evidence):
                 if self._read_bounded(evidence, self.root_uid, {self.root_uid}, 128).decode("ascii") != staging.name:
                     raise OrchestrationError("Conflicting publication intent", 65)
@@ -768,9 +778,20 @@ class DevelopmentOrchestrator:
                 # Cross-filesystem copy cannot safely relocate absolute links.
                 # Relative symlinks retain their meaning inside the new root;
                 # absolute ones must be rejected until explicit remapping exists.
+                space = os.statvfs(release.parent)
+                block = max(1, space.f_frsize or space.f_bsize)
+                # Account for allocated regular-file blocks plus a conservative
+                # per-entry metadata block under the held global installer lock.
+                required = block
                 for path in candidate.rglob("*"):
-                    if path.is_symlink() and os.path.isabs(os.readlink(path)):
+                    info = path.lstat()
+                    if stat.S_ISLNK(info.st_mode) and os.path.isabs(os.readlink(path)):
                         raise OrchestrationError("Absolute link is not relocatable", 65)
+                    required += block
+                    if stat.S_ISREG(info.st_mode):
+                        required += ((info.st_size + block - 1) // block) * block
+                if space.f_bavail * block < required:
+                    raise OrchestrationError("Insufficient cross-device publication space", 73)
                 # Copy only into an unpublished, private path on the target
                 # filesystem. A crash must never expose an incomplete release.
                 publication = release.parent / (".prebuilt-" + uuid.uuid4().hex)
@@ -869,15 +890,28 @@ class DevelopmentOrchestrator:
             raise OrchestrationError("Release marker changed during verification", 65)
         self.verify_built_artifacts(release)
         parent_owner = self.root_uid
-        if builder_uid is not None:
-            # Builds may temporarily own the releases directory. Only restore
-            # that exact delegated directory, and only if it holds just this
-            # build and its supervision receipt; never touch other entries.
-            if parent_info.st_uid == builder_uid:
-                entries_names = {item.name for item in release.parent.iterdir()}
-                if not entries_names <= {release.name, release.name + ".status.json"}:
-                    raise OrchestrationError("Delegated release parent contains unexpected entries", 65)
-                parent_owner = builder_uid
+        # Builds may temporarily own the releases directory. Only restore that
+        # exact delegated directory, and only if it holds just this build and
+        # its supervision receipt; never touch other entries. This remains true
+        # when a crash happened after all release entries were sealed but before
+        # the parent ownership was restored (builder_uid is then absent).
+        delegated_owner = builder_uid
+        if delegated_owner is None and parent_info.st_uid != self.root_uid:
+            try:
+                account = pwd.getpwuid(parent_info.st_uid)
+            except KeyError as error:
+                raise OrchestrationError("Unknown release parent owner", 65) from error
+            if (account.pw_name in ("root", "cptr")
+                    or account.pw_uid == self.root_uid):
+                raise OrchestrationError("Unsafe release parent owner", 65)
+            delegated_owner = parent_info.st_uid
+        if delegated_owner is not None and parent_info.st_uid == delegated_owner:
+            entries_names = {item.name for item in release.parent.iterdir()}
+            if not entries_names <= {release.name, release.name + ".status.json"}:
+                raise OrchestrationError("Delegated release parent contains unexpected entries", 65)
+            if builder_uid is not None and delegated_owner != builder_uid:
+                raise OrchestrationError("Release parent ownership mismatch", 65)
+            parent_owner = delegated_owner
         self.check_release_parents(release, parent_owner)
         children = {}
         for path, info, kind in entries:
@@ -910,6 +944,7 @@ class DevelopmentOrchestrator:
             self.fault("before-seal:" + str(status))
             self._seal_regular_at(parent_fd, status.name, status_info, status)
             os.fsync(parent_fd)
+            self.fault("before-parent-restore")
             if parent_owner != self.root_uid:
                 os.fchown(parent_fd, self.root_uid, self.root_gid)
                 os.fchmod(parent_fd, 0o755)
@@ -1168,6 +1203,8 @@ class DevelopmentOrchestrator:
 
 
 USAGE = """Usage:
+  install.sh --development-orchestrate prepare-prebuilt RELEASE MANIFEST SIGNATURE
+  install.sh --development-orchestrate publish-prebuilt STAGE RELEASE
   install.sh --development-orchestrate build RELEASE MANIFEST
   install.sh --development-orchestrate seal RELEASE [MANIFEST]
   install.sh --development-orchestrate install fresh|resume|status|verify RELEASE NODE NODE_SHA256 UV_SHA256
@@ -1180,6 +1217,10 @@ def parse_args(argv):
     if not argv:
         raise OrchestrationError(USAGE.rstrip(), 64)
     command = argv[0]
+    if command in ("prepare-prebuilt", "publish-prebuilt"):
+        if len(argv) != (4 if command == "prepare-prebuilt" else 3):
+            raise OrchestrationError(USAGE.rstrip(), 64)
+        return command, argv[1:]
     if command == "build":
         if len(argv) != 3:
             raise OrchestrationError(USAGE.rstrip(), 64)
@@ -1213,7 +1254,14 @@ def main(argv=None):
             if os.geteuid() != 0:
                 raise OrchestrationError("Privileged development orchestration requires root", 77)
             orchestrator = DevelopmentOrchestrator(base, "/", 0, 0, privileged=True)
-            if command == "seal":
+            if command == "prepare-prebuilt":
+                orchestrator.check_trusted_source()
+                raw = orchestrator._read_bounded(Path(args[1]), 0, {0}, LIMIT)
+                signature = orchestrator._read_bounded(Path(args[2]), 0, {0}, 16384)
+                result = orchestrator.prepare_prebuilt(args[0], raw, signature)
+            elif command == "publish-prebuilt":
+                result = orchestrator.publish_prebuilt(*args)
+            elif command == "seal":
                 result = orchestrator.seal(*args)
             elif command == "install":
                 result = orchestrator.install(args[0], *args[1:])

@@ -30,11 +30,11 @@ class ResumeTests(unittest.TestCase):
             token = release/"token"
             token.write_bytes(b"CPTR_API_TOKEN="+b"a"*64+b"\n")
             env = bundle/"mcp.env"
-            env.write_bytes(token.read_bytes())
+            env.write_bytes(token.read_bytes() + b"HOST=127.0.0.1\nPORT=18787\nCPTR_BASE_URL=http://127.0.0.1:18000\n")
             env.chmod(0o600)
             for name, path in (("cptr-backend","computer/.venv/bin/cptr"),("cptr-mcp","plugin/dist/server/index.js")):
                 node = str(node_runtime)
-                command = str(release/path)+" run --host 127.0.0.1 --port 8000 --headless" if name == "cptr-backend" else node+" "+str(release/path)
+                command = str(release/path)+" run --host 127.0.0.1 --port 18000 --headless" if name == "cptr-backend" else node+" "+str(release/path)
                 (bundle/"units"/(name+".service")).write_text("ExecStart="+command+"\n")
             (release/"build-complete").write_text("fixture")
             for name in ("backend.env","STATUS","tunnel.zip","tunnel-client"):

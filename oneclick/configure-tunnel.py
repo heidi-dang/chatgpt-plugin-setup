@@ -17,10 +17,13 @@ def configure(bundle, tunnel_id, runtime_key):
     bearer = env["MCP_ACCESS_TOKEN"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{64}", bearer):
         raise ValueError("Invalid MCP bearer")
+    port = env.get('PORT', '')
+    if not port.isdecimal() or not 1024 <= int(port) <= 65535 or env.get('HOST') != '127.0.0.1':
+        raise ValueError('Invalid MCP listener in sealed bundle')
     profile = {
         "config_version": 1,
         "control_plane": {"tunnel_id": tunnel_id, "api_key": "file:" + str(bundle / "runtime.key")},
-        "mcp": {"server_urls": [{"channel": "main", "url": "http://127.0.0.1:8787/mcp"}],
+        "mcp": {"server_urls": [{"channel": "main", "url": f"http://127.0.0.1:{int(port)}/mcp"}],
                 "extra_headers": {"Authorization": "file:" + str(bundle / "mcp.header")},
                 "discovery_extra_headers": {"Authorization": "file:" + str(bundle / "mcp.header")}},
         "health": {"listen_addr": "127.0.0.1:8788"},
