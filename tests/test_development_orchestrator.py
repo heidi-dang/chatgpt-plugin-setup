@@ -791,9 +791,9 @@ raise SystemExit(91)
         candidate.mkdir(mode=0o700)
         (candidate / "absolute").symlink_to("/etc/passwd")
         release = self.release_path("cross-device")
-        original_stat = os.stat
+        original_stat = Path.stat
         with patch.object(orch, "verify_prebuilt_stage", return_value={"artifact_digest": "a" * 64}), \
-             patch.object(MODULE.os, "stat") as fs_stat:
+             patch.object(Path, "stat", autospec=True) as fs_stat:
             # Check the same guard that runs only for cross-filesystem staging
             # without modifying or creating a real additional filesystem.
             from types import SimpleNamespace
@@ -819,7 +819,7 @@ raise SystemExit(91)
                            ("plugin/dist/server/index.js", 0o600)):
             (candidate / name).write_bytes(b"fixture")
             (candidate / name).chmod(mode)
-        original = os.stat
+        original = Path.stat
         release = self.release_path("crossfs-good")
         orch = self.orchestrator()
         expected = orch.adapter_module().artifact_digest(candidate, self.uid)
@@ -834,7 +834,7 @@ raise SystemExit(91)
                                        actual.st_ctime))
             return actual
         with patch.object(orch, "verify_prebuilt_stage", return_value={"artifact_digest": expected}), \
-             patch.object(MODULE.os, "stat", side_effect=stat_different):
+             patch.object(Path, "stat", autospec=True, side_effect=stat_different):
             result = orch.publish_prebuilt(candidate.parent, str(release))
         self.assertEqual(result, str(release))
         self.assertEqual(orch.adapter_module().artifact_digest(release, self.uid), expected)

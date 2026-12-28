@@ -8,7 +8,10 @@ LOCK='05724dc484aa77f94e124fd66b2e122c4556311889abe7ce3072a36671e45461'
 ANALYZER='eb43443b5f147fef5e9cf4ce98e3f79ae6ae0b50d5d185ac0077aad07b02bf91'
 GEN=ROOT/('providers-ts6-rust1.101-'+LOCK[:12])
 def digest(p):
-    with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+    h=hashlib.sha256()
+    with p.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
+    return h.hexdigest()
 def trusted_dir(p):
     s=p.lstat()
     if not stat.S_ISDIR(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=0o755:
