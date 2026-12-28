@@ -173,15 +173,17 @@ FDX_PREVIOUS_PATCH="cb2fa9e8f3670f1579597dfc681bfb334bf467a9e95506175112df74239c
 FDX_FIRST_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
 FDX_SECOND_TREE="596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7"
 FDX_PREVIOUS_TREE="44e7b58d9aac19d36be47b166b76207f88a27bf5"
-FDX_PATCH="0c6426635970e165021cc135f2fd825e24b38c5445c65397d71a93e01237e8e2"
-FDX_TREE="c5beb09e5dd1eea1f85090cd3a308c41e1ed1f0e"
+FDX_FOURTH_PATCH="0c6426635970e165021cc135f2fd825e24b38c5445c65397d71a93e01237e8e2"
+FDX_FOURTH_TREE="c5beb09e5dd1eea1f85090cd3a308c41e1ed1f0e"
+FDX_PATCH="d33c1d6469c644ef47b9eb691395a76b15fec0469f3889ebdb63e52a608091d6"
+FDX_TREE="bb33d047846ec5c856a1174a00e5e5b707b246c0"
 
 
 def fdx_receipt(value,allow_legacy=False):
     fields={"source","cargo_lock","rust","sha256","size"}
     legacy=isinstance(value,dict) and set(value)==fields
     permitted={(FDX_PATCH,FDX_TREE)}
-    if allow_legacy:permitted.update(((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE),(FDX_FIRST_PATCH,FDX_FIRST_TREE),(FDX_SECOND_PATCH,FDX_SECOND_TREE)))
+    if allow_legacy:permitted.update(((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE),(FDX_FIRST_PATCH,FDX_FIRST_TREE),(FDX_SECOND_PATCH,FDX_SECOND_TREE),(FDX_FOURTH_PATCH,FDX_FOURTH_TREE)))
     patched=(isinstance(value,dict) and set(value)==fields|{"patch","source_tree"}
              and (value["patch"],value["source_tree"]) in permitted)
     if (not (patched or (legacy and allow_legacy))

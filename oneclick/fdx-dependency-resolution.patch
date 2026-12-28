@@ -98,6 +98,28 @@ index 8a8b3a8..77ba508 100644
 +        ));
 +    }
 +}
+diff --git a/crates/fdx/src/intelligence/semantic/mod.rs b/crates/fdx/src/intelligence/semantic/mod.rs
+index b25a662..244223d 100644
+--- a/crates/fdx/src/intelligence/semantic/mod.rs
++++ b/crates/fdx/src/intelligence/semantic/mod.rs
+@@ -52,7 +52,7 @@ impl LanguageId {
+     /// Parse from a language identifier or SCIP \`Document.language\` value.
+     pub fn from_str_opt(s: &str) -> Option<LanguageId> {
+         match s.to_ascii_lowercase().as_str() {
+-            "typescript" | "ts" | "tsx" => Some(LanguageId::TypeScript),
++            "typescript" | "ts" | "tsx" | "mts" | "cts" => Some(LanguageId::TypeScript),
+             "javascript" | "js" | "jsx" | "mjs" | "cjs" => Some(LanguageId::JavaScript),
+             "rust" | "rs" => Some(LanguageId::Rust),
+             _ => None,
+@@ -71,7 +71,7 @@ impl LanguageId {
+     /// File extensions this language is associated with (used by fallbacks).
+     pub fn extensions(self) -> &'static [&'static str] {
+         match self {
+-            LanguageId::TypeScript => &["ts", "tsx"],
++            LanguageId::TypeScript => &["ts", "tsx", "mts", "cts"],
+             LanguageId::JavaScript => &["js", "jsx", "mjs", "cjs"],
+             LanguageId::Rust => &["rs"],
+         }
 diff --git a/crates/fdx/src/intelligence/semantic/query.rs b/crates/fdx/src/intelligence/semantic/query.rs
 index 088f96b..5ceb999 100644
 --- a/crates/fdx/src/intelligence/semantic/query.rs
@@ -334,7 +356,7 @@ index ff1b8b5..b7b8270 100644
      fn fingerprint_tracks_cargo_toml_changes() {
          let dir = tempfile::tempdir().unwrap();
 diff --git a/crates/fdx/src/intelligence/semantic/scip/ts.rs b/crates/fdx/src/intelligence/semantic/scip/ts.rs
-index 5131881..5b59d6d 100644
+index 5131881..745415b 100644
 --- a/crates/fdx/src/intelligence/semantic/scip/ts.rs
 +++ b/crates/fdx/src/intelligence/semantic/scip/ts.rs
 @@ -5,8 +5,7 @@
@@ -432,7 +454,19 @@ index 5131881..5b59d6d 100644
  fn executable_override() -> Option<PathBuf> {
      std::env::var_os("SCIP_TYPESCRIPT_BIN").map(PathBuf::from)
  }
-@@ -160,8 +237,7 @@ impl SemanticProvider for ScipTypescriptProvider {
+@@ -102,7 +179,10 @@ impl ScipTypescriptProvider {
+ 
+     /// Whether the workspace root contains TypeScript/JavaScript sources.
+     fn workspace_has_ts_sources(&self, repo_root: &Path) -> bool {
+-        has_sources_with_extensions(repo_root, &["ts", "tsx", "js", "jsx", "mjs", "cjs"])
++        has_sources_with_extensions(
++            repo_root,
++            &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
++        )
+     }
+ 
+     #[allow(dead_code)]
+@@ -160,8 +240,7 @@ impl SemanticProvider for ScipTypescriptProvider {
          )
          .map_err(|e| SemanticProviderError::Failed(format!("cannot hash executable: {}", e)))?;
          let version = persisted_version.unwrap_or("");
@@ -442,7 +476,7 @@ index 5131881..5b59d6d 100644
          Ok(ProviderFingerprint::compute(
              version,
              &exec_identity,
-@@ -183,8 +259,7 @@ impl SemanticProvider for ScipTypescriptProvider {
+@@ -183,8 +262,7 @@ impl SemanticProvider for ScipTypescriptProvider {
          let version = probe_version(&exec, &[]).ok_or_else(|| {
              SemanticProviderError::Failed("cannot probe scip-typescript version".to_string())
          })?;
@@ -452,7 +486,7 @@ index 5131881..5b59d6d 100644
          Ok(ProviderFingerprint::compute(
              &version,
              &exec_identity,
-@@ -259,12 +334,29 @@ impl SemanticProvider for ScipTypescriptProvider {
+@@ -259,12 +337,29 @@ impl SemanticProvider for ScipTypescriptProvider {
              output_str.clone(),
              "--no-progress-bar".to_string(),
          ];
@@ -487,7 +521,7 @@ index 5131881..5b59d6d 100644
  
          let outcome = run_bounded_process(
              &exec,
-@@ -411,6 +503,26 @@ mod tests {
+@@ -411,6 +506,26 @@ mod tests {
          assert!(d.reasons.iter().any(|r| r.contains("no TypeScript")));
      }
  
@@ -561,8 +595,21 @@ index e6b97b8..c520692 100644
                  SemanticAction::Decode { file } => {
                      match fdx::cmd_semantic::semantic_decode(&repo_root, &file) {
                          Ok(s) => print!("{}", s),
+diff --git a/crates/fdx/src/reader/code/languages/mod.rs b/crates/fdx/src/reader/code/languages/mod.rs
+index 6ca5fd2..b61b162 100644
+--- a/crates/fdx/src/reader/code/languages/mod.rs
++++ b/crates/fdx/src/reader/code/languages/mod.rs
+@@ -57,7 +57,7 @@ pub fn get_language_provider(ext: &str) -> Option<LanguageProvider> {
+                 "decorated_definition",
+             ],
+         }),
+-        "ts" => Some(LanguageProvider {
++        "ts" | "mts" | "cts" => Some(LanguageProvider {
+             name: "typescript",
+             grammar: typescript_grammar,
+             symbol_node_types: vec![
 diff --git a/crates/fdx/src/reader/impact.rs b/crates/fdx/src/reader/impact.rs
-index 350fdeb..4e84bfe 100644
+index 350fdeb..910e2e7 100644
 --- a/crates/fdx/src/reader/impact.rs
 +++ b/crates/fdx/src/reader/impact.rs
 @@ -41,14 +41,16 @@ pub fn analyze_impact(
@@ -642,7 +689,7 @@ index 350fdeb..4e84bfe 100644
      let mut deps = Vec::new();
      let mut seen = HashSet::new();
  
-@@ -168,273 +146,488 @@ fn find_outbound_deps(
+@@ -168,273 +146,490 @@ fn find_outbound_deps(
      Ok(deps)
  }
  
@@ -742,7 +789,9 @@ index 350fdeb..4e84bfe 100644
 -        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => extract_js_imports(path, source),
 -        "py" => extract_python_imports(path, source),
 +        "rs" => extract_rust_imports(path, source, root),
-+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => extract_js_imports(path, source, root),
++        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => {
++            extract_js_imports(path, source, root)
++        }
 +        "py" => extract_python_imports(path, source, root),
          "java" => extract_java_imports(path, source),
          _ => Ok(Vec::new()),
@@ -1332,7 +1381,7 @@ index 350fdeb..4e84bfe 100644
  }
  
  fn extract_java_imports(_path: &Path, source: &str) -> anyhow::Result<Vec<ImportRef>> {
-@@ -481,29 +674,32 @@ fn extract_java_imports(_path: &Path, source: &str) -> anyhow::Result<Vec<Import
+@@ -481,29 +676,32 @@ fn extract_java_imports(_path: &Path, source: &str) -> anyhow::Result<Vec<Import
      Ok(imports)
  }
  
@@ -1829,10 +1878,10 @@ index 0000000..fea805a
 +}
 diff --git a/crates/fdx/tests/test_impact_python_resolution.rs b/crates/fdx/tests/test_impact_python_resolution.rs
 new file mode 100644
-index 0000000..768dfda
+index 0000000..e123d9e
 --- /dev/null
 +++ b/crates/fdx/tests/test_impact_python_resolution.rs
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,205 @@
 +use fdx::reader::{
 +    code::cache::AstCache,
 +    impact::{analyze_impact, ImpactDirection},
@@ -2006,6 +2055,37 @@ index 0000000..768dfda
 +            .map(String::from)
 +            .collect()
 +    );
++}
++
++#[test]
++fn typescript_module_extensions_resolve_in_both_directions() {
++    let tmp = tempfile::tempdir().unwrap();
++    let root = tmp.path();
++    write(root, "src/helper.mts", "export const a = 1;\n");
++    write(root, "src/other.cts", "export const b = 2;\n");
++    write(
++        root,
++        "src/main.ts",
++        "import {a} from './helper.mjs';\nimport {b} from './other.cjs';\n",
++    );
++    write(root, "src/reexport.mts", "export {b} from './other.cjs';\n");
++    assert_eq!(
++        inbound(root, "src/helper.mts"),
++        BTreeSet::from(["src/main.ts".to_owned()])
++    );
++    assert_eq!(
++        inbound(root, "src/other.cts"),
++        BTreeSet::from(["src/main.ts".to_owned(), "src/reexport.mts".to_owned()])
++    );
++    let result = analyze_impact(
++        &[root.join("src/main.ts")],
++        root,
++        1,
++        ImpactDirection::Both,
++        &AstCache::new(),
++    )
++    .unwrap();
++    assert_eq!(result[0].outbound.iter().filter(|d| d.resolved).count(), 2);
 +}
 diff --git a/crates/fdx/tests/test_semantic.rs b/crates/fdx/tests/test_semantic.rs
 index 6d973c3..3f7173d 100644
