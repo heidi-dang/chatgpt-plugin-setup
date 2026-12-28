@@ -34,7 +34,18 @@ jobs:
         run: |
           # Hosted disposable runner only; never apply to an existing VPS.
           test "$GITHUB_ACTIONS" = true
-          sudo chmod go-w /opt
+          # Hosted runner images make some system directories writable by
+          # the runner account. Match a fresh host's trusted publication
+          # boundary before exercising the unchanged privileged installer.
+          # Only the directory entries themselves are changed, never contents.
+          for dir in /opt /usr/local/bin; do
+            sudo test -d "$dir"
+            sudo test ! -L "$dir"
+            sudo stat -c '%n %u:%g %a' "$dir"
+            sudo chown root:root "$dir"
+            sudo chmod 0755 "$dir"
+            test "$(sudo stat -c '%u:%a' "$dir")" = 0:755
+          done
           node_binary="$(realpath -e -- "$(command -v node)")"
           test "$("$node_binary" -p 'process.versions.node.split(".")[0]')" = 22
           sudo test ! -e /opt/cptr-toolchain && sudo test ! -L /opt/cptr-toolchain
