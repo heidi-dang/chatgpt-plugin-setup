@@ -84,3 +84,23 @@ Test the exact proposed source tuple, including clean package installs under sup
 Before calling an installation complete, record the actual systemd unit state, persistent port identity, installed SQLite/migration identity, frontend readiness, authorized authenticated MCP, and separate browser/tunnel/plugin acceptance. A rootless gVisor sandbox probe must be tested under the host's actual security policy. Never disable AppArmor or relax global confinement to turn a failing probe green. Preserve the original user's services and credentials throughout.
 
 Measure fresh installation, cached installation, upgrade, recovery, rollback and verification as real lifecycle operations with the specified limits (180, 60, 45, 30, 10 and 5 seconds respectively). The existing immutable single-release transaction is not itself a verified upgrade operation. Isolated transactions using simulated systemd or mock component builds cannot substitute for real-host timings. Keep each exact source hash, command exit receipt, log hash and unresolved qualification limitation distinct; treat wrapper-level execution status discrepancies as separate evidence.
+
+## Optional private OpenAI Secure MCP Tunnel (not public distribution)
+
+After local installation and authenticated MCP qualification, stage the pinned OpenAI tunnel-client archive with:
+
+```bash
+bash oneclick/acquire-tunnel.sh /path/to/new-tunnel-client.zip
+sudo bash install.sh --openai-tunnel prepare /opt/cptr/releases/RELEASE /path/to/new-tunnel-client.zip
+sudo /opt/cptr/tunnel-runtime/manage status
+```
+
+The managed unit is separate from the immutable release, initially inactive and disabled, and uses a persistent conflict-aware loopback health port. It follows the simple-mcp outbound-only runtime model, retains CPTR's bearer authentication for both regular requests and discovery, disables only the OAuth metadata discovery mechanism (not authentication), and does not reuse an existing simple-mcp tunnel identity. No inbound listener is opened.
+
+Create a **distinct** tunnel in [OpenAI Platform tunnel settings](https://platform.openai.com/settings/organization/tunnels) and a restricted runtime API key with Tunnels Read + Use. Enter them locally using the hidden prompt, never on the command line or in chat:
+
+```bash
+sudo /opt/cptr/tunnel-runtime/manage configure
+```
+
+Credentials are stored in a root-only directory, delivered to the cptr service using systemd LoadCredential, and never added to the sealed release. The new service is enabled at boot only once its own listener reports ready. Its dependencies start the newly installed MCP/backend when needed. A failed new-tunnel activation stops only the new tunnel, not the protected simple-mcp services. `manage activate` retries the configured identity; `manage status` reports readiness without credentials. OpenAI-side connector creation, authenticated remote discovery and public plugin submission are separate gates; Secure MCP Tunnel alone is private and does not satisfy public plugin distribution.

@@ -30,8 +30,8 @@ LIMIT = 65536
 COMPONENT_NOTES = (
     ("chatgpt", "NOT_QUALIFIED: no ChatGPT client pairing, OAuth, schema refresh or host smoke test "
                 "is performed; local backend/MCP qualification is not ChatGPT acceptance"),
-    ("tunnel", "NOT_QUALIFIED: run bash install.sh --configure-tunnel BUNDLE interactively "
-               "with a tunnel ID and restricted runtime key; no live tunnel connectivity is verified"),
+    ("tunnel", "NOT_QUALIFIED: use --openai-tunnel prepare RELEASE VERIFIED_ARCHIVE, then securely "
+               "configure a separate tunnel ID and restricted runtime key; verify managed tunnel readiness"),
     ("browser", "NOT_QUALIFIED: USER_CONSENT_REQUIRED to build/load the extension in the selected "
                 "Chrome profile and approve device pairing explicitly"),
     ("plugin", "NOT_QUALIFIED: CREDENTIALS_AND_CONSENT_REQUIRED to configure a public canary "
