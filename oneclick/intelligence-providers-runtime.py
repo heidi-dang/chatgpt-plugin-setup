@@ -143,10 +143,10 @@ def ensure():
     account=pwd.getpwuid(int(uid))
     if account.pw_name in ("root","cptr"):raise ValueError("Unsafe provider build account")
     base=private_stage("/var/tmp","cptr-provider-builder-")
-    os.chown(base,account.pw_uid,account.pw_gid)
     source=pathlib.Path(__file__).resolve().parent
-    for name in ("build-language-providers.sh","supervise-build.py","intelligence-providers-package.json","intelligence-providers-lock.json"):
-        shutil.copyfile(source/name,base/name);(base/name).chmod(0o555)
+    stage=runpy.run_path(str(source/"language-tools-runtime.py"))["stage_supervised_build"]
+    stage(base,source,("build-language-providers.sh","intelligence-providers-package.json",
+                       "intelligence-providers-lock.json"),account.pw_uid,account.pw_gid)
     try:
         subprocess.run(["/usr/sbin/runuser","-u",account.pw_name,"--","/usr/bin/env","-i","HOME="+str(base),"PATH=/usr/bin:/bin",
             "/bin/bash","-c",'exec /usr/bin/python3 -IB "$1/supervise-build.py" --wrapper-pid "$PPID" "$1/build.status.json" 900 /bin/bash "$1/build-language-providers.sh" "$1"',

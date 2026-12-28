@@ -53,6 +53,16 @@ def private_stage(parent, prefix):
     finally:os.close(fd)
     return stage
 
+def stage_supervised_build(workspace, source, names, uid, gid):
+    # Stage the complete supervisor/guardian pair before delegating the
+    # workspace to the operator. The privileged process never executes
+    # a builder-writable script.
+    for name in ("supervise-build.py","guard-build-group.py",*names):
+        path=workspace/name
+        shutil.copyfile(source/name,path)
+        path.chmod(0o555)
+    os.chown(workspace,uid,gid)
+
 def verified_bytes(path,spec):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as f:
@@ -367,12 +377,8 @@ def ensure_fdx():
     account=pwd.getpwuid(int(raw))
     if account.pw_name in ("root","cptr"):raise ValueError("Unsafe FDX build account")
     workspace=private_stage("/var/tmp","cptr-fdx-builder-")
-    os.chown(workspace,account.pw_uid,account.pw_gid)
-    # Root-owned helper files; the build is confined to the separate operator
-    # workspace and uses the existing bounded build supervisor.
-    for name in ("build-fdx-runtime.sh","supervise-build.py","fdx-dependency-resolution.patch"):
-        p=workspace/name
-        shutil.copyfile(BASE/name,p);p.chmod(0o555)
+    stage_supervised_build(workspace,BASE,("build-fdx-runtime.sh","fdx-dependency-resolution.patch"),
+                           account.pw_uid,account.pw_gid)
     try:
         subprocess.run(["/usr/sbin/runuser","-u",account.pw_name,"--","/usr/bin/env","-i",
                         "HOME="+str(workspace),"PATH=/usr/bin:/bin",

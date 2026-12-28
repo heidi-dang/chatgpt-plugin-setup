@@ -28,6 +28,22 @@ class LanguageRuntimeTests(unittest.TestCase):
                 self.assertEqual(item.stat().st_mode&0o022,0,str(item))
             with self.assertRaises(OSError):
                 os.getxattr(stage,"system.posix_acl_default")
+    def test_staged_supervisor_has_working_guardian(self):
+        import os,subprocess,sys
+        source=Path(__file__).resolve().parents[1]/"oneclick"
+        for names in (("build-fdx-runtime.sh","fdx-dependency-resolution.patch"),
+                      ("build-language-providers.sh","intelligence-providers-package.json","intelligence-providers-lock.json")):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as d:
+                stage=m["private_stage"](d,"build-")
+                m["stage_supervised_build"](stage,source,names,os.getuid(),os.getgid())
+                for name in ("supervise-build.py","guard-build-group.py",*names):
+                    self.assertEqual((stage/name).stat().st_mode&0o777,0o555)
+                status=stage/"build.status.json"
+                result=subprocess.run([sys.executable,"-IB",str(stage/"supervise-build.py"),
+                                       str(status),"10","/bin/true"],timeout=20)
+                self.assertEqual(result.returncode,0)
+                self.assertEqual(json.loads(status.read_text()),
+                                 {"state":"finished","exit_code":0,"reason":"exited"})
     def test_traversal_and_duplicate_rejected(self):
         for member in ('package/../../escape','/tmp/escape','package/index.js'):
             with self.subTest(member=member), tempfile.TemporaryDirectory() as d:
