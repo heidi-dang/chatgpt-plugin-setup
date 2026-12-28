@@ -61,13 +61,17 @@ def main():
     try:
         probe(sys.argv[1])
     except urllib.error.HTTPError as error:
-        raise SystemExit(f"MCP readiness failed: HTTP status {error.code}")
+        print(f"MCP readiness failed: HTTP status {error.code}", file=sys.stderr)
+        raise SystemExit(75 if error.code in (502, 503, 504) else 65)
     except (TimeoutError, urllib.error.URLError):
-        raise SystemExit("MCP readiness failed: transport unavailable or timed out")
+        print("MCP readiness failed: transport unavailable or timed out", file=sys.stderr)
+        raise SystemExit(75)
     except (ValueError, KeyError, TypeError):
-        raise SystemExit("MCP readiness failed: invalid protocol response or configuration")
+        print("MCP readiness failed: invalid protocol response or configuration", file=sys.stderr)
+        raise SystemExit(65)
     except Exception:
-        raise SystemExit("MCP readiness failed; inspect protected service diagnostics")
+        print("MCP readiness failed; inspect protected service diagnostics", file=sys.stderr)
+        raise SystemExit(65)
 
 if __name__ == "__main__":
     main()

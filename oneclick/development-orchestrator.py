@@ -71,6 +71,40 @@ def read_private(path, uid, exact_mode=None):
         os.close(fd)
 
 
+def wait_for_mcp_readiness(script, env_path, *, timeout=30, retry_interval=1):
+    """Wait for authenticated loopback readiness, not just systemd Type=simple.
+
+    Each full protocol probe is bounded by a monotonic outer deadline.
+    Only explicit transient connection/service-unavailable outcomes retry.
+    Authentication, protocol and configuration failures remain fail closed.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise OrchestrationError("Timed out waiting for authenticated MCP readiness", 78)
+        try:
+            result = subprocess.run(
+                ["/usr/bin/python3", "-I", str(script), str(env_path)],
+                check=False, capture_output=True, text=True, timeout=min(20, remaining),
+            )
+        except subprocess.TimeoutExpired:
+            result = None
+        if result is not None:
+            if result.returncode == 0:
+                if time.monotonic() > deadline:
+                    raise OrchestrationError("Timed out waiting for authenticated MCP readiness", 78)
+                print("Authenticated MCP readiness passed")
+                return
+            if result.returncode != 75:
+                # The probe never prints credentials or server responses.
+                raise OrchestrationError("Non-retryable authenticated MCP readiness failure "
+                                         f"(exit {result.returncode})", 65)
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(retry_interval, remaining))
+
+
 class DevelopmentOrchestrator:
     def __init__(self, base, root="/", root_uid=0, root_gid=0, privileged=None,
                  install_runner=None, systemctl_runner=None, probe=None,
@@ -1107,11 +1141,8 @@ class DevelopmentOrchestrator:
             probe = self.custom_probe
         else:
             def probe():
-                subprocess.run(
-                    ["/usr/bin/python3", "-I", str(self.base / "probe-mcp.py"),
-                     str(self.config_dir / "mcp.env")],
-                    check=True, capture_output=True, text=True, timeout=20,
-                )
+                wait_for_mcp_readiness(self.base / "probe-mcp.py",
+                                       self.config_dir / "mcp.env")
         if self.custom_verify_installed is not None:
             verify_installed = lambda: self.custom_verify_installed(release)
         else:

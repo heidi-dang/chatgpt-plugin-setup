@@ -1,4 +1,8 @@
 import importlib.util
+import contextlib
+import io
+import subprocess
+import time
 import json
 import tempfile
 import threading
@@ -10,6 +14,9 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("probe", Path(__file__).resolve().parents[1] / "oneclick/probe-mcp.py")
 probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
+orch_spec = importlib.util.spec_from_file_location("readiness_orchestrator", Path(__file__).resolve().parents[1] / "oneclick/development-orchestrator.py")
+orch = importlib.util.module_from_spec(orch_spec)
+orch_spec.loader.exec_module(orch)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -42,16 +49,58 @@ class ProbeTests(unittest.TestCase):
     def test_sanitized_diagnostics(self):
         import urllib.error
         cases = [
-            (urllib.error.HTTPError("secret", 503, "secret", {}, None), "HTTP status 503"),
-            (urllib.error.URLError("secret"), "transport unavailable"),
-            (ValueError("secret"), "invalid protocol response"),
+            (urllib.error.HTTPError("secret", 503, "secret", {}, None), "HTTP status 503", 75),
+            (urllib.error.HTTPError("secret", 401, "secret", {}, None), "HTTP status 401", 65),
+            (urllib.error.URLError("secret"), "transport unavailable", 75),
+            (ValueError("secret"), "invalid protocol response", 65),
         ]
-        for error, expected in cases:
-            with patch.object(probe, "probe", side_effect=error), patch.object(probe.sys, "argv", ["probe", "fixture"]):
+        for error, expected, code in cases:
+            diagnostic = io.StringIO()
+            with patch.object(probe, "probe", side_effect=error), patch.object(probe.sys, "argv", ["probe", "fixture"]), contextlib.redirect_stderr(diagnostic):
                 with self.assertRaises(SystemExit) as result:
                     probe.main()
-                self.assertIn(expected, str(result.exception))
-                self.assertNotIn("secret", str(result.exception))
+                self.assertEqual(result.exception.code, code)
+                self.assertIn(expected, diagnostic.getvalue())
+                self.assertNotIn("secret", diagnostic.getvalue())
+
+    def test_actual_delayed_loopback_readiness(self):
+        server = HTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False)
+        server.server_bind()
+        Handler.mode = "normal"
+        def delayed():
+            time.sleep(0.45)
+            server.server_activate()
+            server.serve_forever()
+        thread = threading.Thread(target=delayed, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                env = Path(tmp) / "mcp.env"
+                env.write_text(f"HOST=127.0.0.1\nPORT={server.server_port}\nMCP_ACCESS_TOKEN=" + "a" * 64 + "\n")
+                orch.wait_for_mcp_readiness(Path(spec.origin), env, timeout=5, retry_interval=0.1)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_stalled_actual_socket_obeys_outer_deadline(self):
+        import socket
+        with socket.socket() as stalled, tempfile.TemporaryDirectory() as tmp:
+            stalled.bind(("127.0.0.1", 0))
+            stalled.listen(5)
+            env = Path(tmp) / "mcp.env"
+            env.write_text(f"HOST=127.0.0.1\nPORT={stalled.getsockname()[1]}\nMCP_ACCESS_TOKEN=" + "a" * 64 + "\n")
+            started = time.monotonic()
+            with self.assertRaisesRegex(orch.OrchestrationError, "Timed out"):
+                orch.wait_for_mcp_readiness(Path(spec.origin), env, timeout=0.35, retry_interval=0.1)
+            self.assertLess(time.monotonic() - started, 1.5)
+
+    def test_hard_auth_failure_does_not_retry(self):
+        result = subprocess.CompletedProcess([], 65, "", "MCP readiness failed: HTTP status 401")
+        with patch.object(orch.subprocess, "run", return_value=result) as run:
+            with self.assertRaisesRegex(orch.OrchestrationError, "authenticated MCP"):
+                orch.wait_for_mcp_readiness(Path(spec.origin), Path("fixture"), timeout=5, retry_interval=0.1)
+            self.assertEqual(run.call_count, 1)
 
     def test_protocol_and_fail_closed(self):
         server = HTTPServer(("127.0.0.1", 0), Handler)
