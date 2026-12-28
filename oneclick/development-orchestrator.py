@@ -191,6 +191,13 @@ class DevelopmentOrchestrator:
                 raise OrchestrationError(f"Invalid release manifest field: {key}", 65)
         if values.get("RELEASE_QUALIFIED", "false") != "false":
             raise OrchestrationError("Development orchestration requires RELEASE_QUALIFIED=false", 65)
+        if any(key == "LOCAL_SOURCE_BUNDLES" or key.endswith("_BUNDLE_SHA256")
+               for key in values):
+            try:
+                helper = runpy.run_path(str(self.base / "local-source-bundle.py"))
+                helper["bundle_binding"](values)
+            except (OSError, ValueError) as error:
+                raise OrchestrationError("Invalid local development source binding", 65) from error
         return values
 
     @staticmethod

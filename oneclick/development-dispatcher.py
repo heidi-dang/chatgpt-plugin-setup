@@ -537,6 +537,9 @@ def main(argv):
         pins = controller.read_manifest(BASE / "releases.env")
         binding = {"uid": original.pw_uid, "gid": original.pw_gid,
                    "name": original.pw_name, "tuple": controller._tuple_from_pins(pins)}
+        if pins.get("LOCAL_SOURCE_BUNDLES") == "true":
+            helper = runpy.run_path(str(BASE / "local-source-bundle.py"))
+            binding["source_bundles"] = helper["bundle_binding"](pins)
         artifact_digest = None
         def record(stage):
             save_progress(release, stage, node, node_sha, uv_sha, binding=binding,

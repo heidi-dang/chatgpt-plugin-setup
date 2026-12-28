@@ -870,6 +870,24 @@ raise SystemExit(91)
             self.assertEqual(orch.adapter_module().artifact_digest(release, self.uid), expected)
             self.assertTrue(candidate.is_dir())
 
+    def test_local_source_manifest_requires_explicit_complete_development_binding(self):
+        shutil.copyfile(ONECLICK / "local-source-bundle.py", self.base / "local-source-bundle.py")
+        (self.base / "local-source-bundle.py").chmod(0o600)
+        orch = self.orchestrator()
+        known = orch.read_manifest(self.base / "releases.env")
+        self.assertNotIn("LOCAL_SOURCE_BUNDLES", known)
+        fields = {name + "_BUNDLE_SHA256": "a"*64 for name in ("BACKEND", "PLUGIN", "EXTENSION")}
+        good = self.write_manifest(LOCAL_SOURCE_BUNDLES="true", **fields)
+        self.assertEqual(orch.read_manifest(good)["BACKEND_BUNDLE_SHA256"], "a"*64)
+        for extra in ({"LOCAL_SOURCE_BUNDLES": "true"},
+                      {"BACKEND_BUNDLE_SHA256": "a"*64},
+                      {"LOCAL_SOURCE_BUNDLES": "false", **fields},
+                      {"LOCAL_SOURCE_BUNDLES": "true", **fields, "UNKNOWN_BUNDLE_SHA256": "a"*64}):
+            with self.subTest(extra=extra):
+                rejected = self.write_manifest(**extra)
+                with self.assertRaisesRegex(MODULE.OrchestrationError, "local development source binding"):
+                    orch.read_manifest(rejected)
+
     def test_prebuilt_requires_provisioned_trust(self):
         orch = self.orchestrator()
         with self.assertRaises(FileNotFoundError):

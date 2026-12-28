@@ -8,6 +8,32 @@ The public `install.sh --development fresh|resume|status|verify RELEASE NODE_VER
 
 Persistent local ports are assigned before bundle sealing; the root-controlled single-link `ports.json` is reused rather than renumbered. The operator command `cptrctl doctor` probes its verified backend and MCP ports. Run it from a trusted installer checkout with appropriate root read access to that protected journal. `cptrctl doctor --legacy-defaults` explicitly probes the historical 8000/8787 pair and is not evidence of the currently installed assignment. Health probes alone do not establish authentication, sandbox, OAuth, or tunnel authorization.
 
+## Optional offline source acquisition for local development
+
+A separate root-controlled installer source snapshot may opt into local Git
+bundles instead of fetching the fixed public GitHub sources. This is not a
+production signing mechanism and must not change the historical release
+manifest or existing transaction binding. In that separate snapshot:
+
+- Use explicit `LOCAL_SOURCE_BUNDLES=true` and `RELEASE_QUALIFIED=false`.
+- Bind each `BACKEND_SHA`, `PLUGIN_SHA`, and `EXTENSION_SHA` to an exact Git
+  commit and its corresponding `*_BUNDLE_SHA256` to the exact bundle bytes.
+- Place `backend.bundle`, `plugin.bundle`, and `extension.bundle` in
+  `local-source-bundles/` beside the manifest. The complete manifest and
+  source directory must be root-controlled, non-writable by the build user,
+  and accessible for read-only acquisition. Each bundle must be a private,
+  immutable regular file with one hard link.
+- The worker verifies the opened bundle's SHA-256 and advertised HEAD,
+  fetches the verified file descriptor, and checks the exact detached
+  commit. It does not fall back to the Internet on validation failure.
+  The pipeline journal binds the three bundle digests as well as commits.
+
+This mode allows an unpublished local proposal to be evaluated without
+publishing or pushing any repositories. Dependency acquisition and
+qualification remain separate from Git source acquisition. The offline-fixture
+entry deliberately stops after acquiring source; it does not claim a full
+offline dependency build, release seal, or host installation.
+
 ## Regression campaigns
 
 Run the ordinary non-root suite from the repository root:

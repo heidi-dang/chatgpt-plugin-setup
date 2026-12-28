@@ -27,9 +27,17 @@ checkout() {
   git -C "$2" checkout --detach FETCH_HEAD
   [[ "$(git -C "$2" rev-parse HEAD)" == "$3" ]]
 }
-checkout https://github.com/heidi-dang/computer.git "$stage/computer" "$backend"
-checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugin" "$plugin"
-checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/extension" "$extension"
+if grep -Eq '^(LOCAL_SOURCE_BUNDLES|BACKEND_BUNDLE_SHA256|PLUGIN_BUNDLE_SHA256|EXTENSION_BUNDLE_SHA256)=' "$manifest"; then
+  # Explicit root-controlled local-development source bundles only. There is
+  # no fallback to remote sources if bundle identity validation fails.
+  /usr/bin/python3 -I "$helpers/local-source-bundle.py" "$manifest" backend "$stage/computer"
+  /usr/bin/python3 -I "$helpers/local-source-bundle.py" "$manifest" plugin "$stage/plugin"
+  /usr/bin/python3 -I "$helpers/local-source-bundle.py" "$manifest" extension "$stage/extension"
+else
+  checkout https://github.com/heidi-dang/computer.git "$stage/computer" "$backend"
+  checkout https://github.com/heidi-dang/chatgpt-computer-plugin.git "$stage/plugin" "$plugin"
+  checkout https://github.com/heidi-dang/chatgpt-chrome-extension.git "$stage/extension" "$extension"
+fi
 [[ "$(node -p 'process.versions.node.split(".")[0]')" == 22 ]] || { echo 'Node 22 required' >&2; exit 69; }
 (cd "$stage/computer" &&
  npm ci --prefix cptr/frontend &&
