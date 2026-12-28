@@ -5,7 +5,9 @@ import os
 import hashlib
 import json
 from pathlib import Path
+import re
 import ssl
+import stat
 import time
 import urllib.request
 from urllib.parse import urlsplit
@@ -22,23 +24,94 @@ spec = importlib.util.spec_from_file_location("artifact_resume", Path(__file__).
 resume = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(resume)
 
-def acquire_all(directory, manifest, workers=4, timeout=120, opener=None):
-    """Caller must authenticate manifest before invocation. No activation occurs."""
+def _reserve_capacity(directory, artifacts, *, extra_bytes=0):
+    """Reserve aggregate free space for every missing cache artifact up front."""
+    dfd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(dfd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("Cache directory must be private")
+        space = os.fstatvfs(dfd)
+        free = space.f_bavail * space.f_frsize
+        required = extra_bytes
+        for artifact in artifacts:
+            if not isinstance(artifact, dict):
+                raise ValueError("Invalid artifact identity")
+            digest = artifact.get("sha256")
+            size = artifact.get("size")
+            if (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                    or type(size) is not int or size <= 0):
+                raise ValueError("Invalid artifact identity")
+            resume._validate_artifact_url(artifact["url"])
+            try:
+                cache_fd = os.open(digest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+            except FileNotFoundError:
+                cache_fd = None
+            if cache_fd is not None:
+                try:
+                    cache_info = os.fstat(cache_fd)
+                    cache_present = (
+                        stat.S_ISREG(cache_info.st_mode)
+                        and cache_info.st_uid == os.getuid()
+                        and cache_info.st_nlink == 1
+                        and not cache_info.st_mode & 0o222
+                    )
+                finally:
+                    os.close(cache_fd)
+                if cache_present:
+                    continue
+            partial_size = 0
+            try:
+                partial_fd = os.open(".partial-" + digest,
+                                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+            except FileNotFoundError:
+                partial_fd = None
+            if partial_fd is not None:
+                try:
+                    partial_info = os.fstat(partial_fd)
+                    if (stat.S_ISREG(partial_info.st_mode)
+                            and partial_info.st_uid == os.getuid()
+                            and partial_info.st_nlink == 1
+                            and stat.S_IMODE(partial_info.st_mode) == 0o600
+                            and 0 <= partial_info.st_size <= size):
+                        # Sparse bytes cannot be credited as reclaimable capacity
+                        # if a validator change forces a complete retransmission.
+                        partial_size = min(partial_info.st_size, partial_info.st_blocks * 512)
+                finally:
+                    os.close(partial_fd)
+            required += max(0, (size - partial_size) + size)
+        if free < required:
+            raise ValueError("Insufficient cache disk space")
+    finally:
+        os.close(dfd)
+
+
+def acquire_all(directory, manifest, workers=4, timeout=120, opener=None, *, _lease_fd=None, _extra_bytes=0):
+    """Caller must authenticate manifest before invocation. No activation occurs.
+
+    With the production default (opener=None), each transfer is supervised in an
+    independently terminable worker process by artifact-resume.py.
+    """
     if type(workers) is not int or not 1 <= workers <= 8 or not 0 < timeout <= 3600:
         raise ValueError("Invalid transfer limits")
-    if opener is None:
-        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
-    def acquire(a):
-        start = time.monotonic()
-        try:
-            fd, hit = cache.acquire(directory,None,a["sha256"],a["size"])
-            received = 0
-        except FileNotFoundError:
-            fd, hit, received = resume.resume(directory,a,opener,cache,timeout,metrics=True)
-        os.close(fd)
-        return {"name":a["name"],"cache_hit":hit,"bytes_received":received,"elapsed_seconds":time.monotonic()-start}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(acquire,manifest["artifacts"]))
+    artifacts = manifest["artifacts"]
+    if not isinstance(artifacts, list):
+        raise ValueError("Invalid artifact list")
+    with resume.cache_lease(directory, inherited=_lease_fd) as lease_fd:
+        _reserve_capacity(directory, artifacts, extra_bytes=_extra_bytes)
+        if opener is not None:
+            raise ValueError("Callable transfer openers are not supported")
+        def acquire(a):
+            start = time.monotonic()
+            try:
+                fd, hit = cache.acquire(directory,None,a["sha256"],a["size"],_directory_fd=lease_fd)
+                received = 0
+            except FileNotFoundError:
+                fd, hit, received = resume.resume(directory,a,opener,cache,timeout,metrics=True,_lease_fd=lease_fd)
+            os.close(fd)
+            return {"name":a["name"],"cache_hit":hit,"bytes_received":received,"elapsed_seconds":time.monotonic()-start}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(acquire,manifest["artifacts"]))
 
 def acquire_authenticated(directory, raw, signature, public_key, key_digest, pins, **options):
     """Authenticate before any network or cache operation; no release activation."""
@@ -73,11 +146,39 @@ def prepare_authenticated(directory, destination, raw, signature, public_key, ke
             disk_backed = False
     if not disk_backed and artifacts["release.tar.gz"]["size"] > 256*1024*1024:
         raise ValueError("Archive exceeds memory staging limit; disk-backed staging required")
-    metrics = acquire_all(directory, verified, **options)
+    if type(max_bytes) is not int or max_bytes <= 0:
+        raise ValueError("Invalid archive expansion limit")
+    with resume.cache_lease(directory) as lease_fd:
+        destination_parent = os.open(disk_parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            cache_info = os.fstat(lease_fd)
+            dest_info = os.fstat(destination_parent)
+            # The root orchestrator holds its global installer lock over this
+            # operation. The cache lease also protects direct same-cache callers.
+            extra = max_bytes
+            if disk_backed:
+                extra += max(a["size"] for a in artifacts.values())
+            if cache_info.st_dev == dest_info.st_dev:
+                metrics = acquire_all(directory, verified, _lease_fd=lease_fd,
+                                      _extra_bytes=extra, **options)
+            else:
+                space = os.fstatvfs(destination_parent)
+                if space.f_bavail * space.f_frsize < extra:
+                    raise ValueError("Insufficient staging disk space")
+                metrics = acquire_all(directory, verified, _lease_fd=lease_fd, **options)
+            return _prepare_acquired(directory, destination, artifacts, pins, verified,
+                                     raw, max_bytes, metrics, disk_parent, disk_backed, manifest, lease_fd)
+        finally:
+            os.close(destination_parent)
+
+
+def _prepare_acquired(directory, destination, artifacts, pins, verified, raw,
+                      max_bytes, metrics, disk_parent, disk_backed, manifest, lease_fd):
+
     def snapshot(name):
         import fcntl
         a = artifacts[name]
-        fd, _ = cache.acquire(directory, None, a["sha256"], a["size"])
+        fd, _ = cache.acquire(directory, None, a["sha256"], a["size"], _directory_fd=lease_fd)
         if disk_backed:
             import tempfile
             sealed, snapshot_path = tempfile.mkstemp(prefix=".verified-artifact-", dir=disk_parent)

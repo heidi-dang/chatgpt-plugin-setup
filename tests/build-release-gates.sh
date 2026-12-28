@@ -45,7 +45,31 @@ cat > "$tmp/bin/uv" <<'MOCK'
 set -eu
 case "$1" in
 sync) mkdir -p .venv/bin; printf '#!/bin/bash\nexit 0\n' > .venv/bin/python; cp .venv/bin/python .venv/bin/cptr; chmod +x .venv/bin/*;;
-build) if [[ "$FAIL_GATE" == wheel ]]; then exit 41; fi; mkdir -p "$4"; mkdir -p cptr/frontend/build; printf index > cptr/frontend/build/index.html; printf worker > cptr/frontend/build/worker.js; python3 -c 'import sys,zipfile; from pathlib import Path; z=zipfile.ZipFile(sys.argv[1],"w"); [z.write(p,str(p)) for p in Path("cptr/frontend/build").glob("*") if not (sys.argv[2]=="inventory" and p.name=="worker.js")]; z.close()' "$4/fixture.whl" "$FAIL_GATE";;
+build)
+    if [[ "$FAIL_GATE" == wheel ]]; then exit 41; fi
+    mkdir -p "$4" cptr/frontend/build
+    printf index > cptr/frontend/build/index.html
+    printf worker > cptr/frontend/build/worker.js
+    python3 - "$4/fixture.whl" "$FAIL_GATE" <<'PY'
+import base64, csv, hashlib, io, sys, zipfile
+from pathlib import Path
+files = {p.as_posix(): p.read_bytes() for p in Path("cptr/frontend/build").glob("*")
+         if not (sys.argv[2] == "inventory" and p.name == "worker.js")}
+dist = "fixture-0.0.1.dist-info/"
+files[dist + "WHEEL"] = b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+files[dist + "METADATA"] = b"Metadata-Version: 2.1\nName: fixture\nVersion: 0.0.1\n"
+record = io.StringIO(newline="")
+writer = csv.writer(record)
+for name, data in files.items():
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+    writer.writerow((name, "sha256=" + digest, len(data)))
+writer.writerow((dist + "RECORD", "", ""))
+files[dist + "RECORD"] = record.getvalue().encode()
+with zipfile.ZipFile(sys.argv[1], "w") as wheel:
+    for name, data in files.items():
+        wheel.writestr(name, data)
+PY
+    ;;
 esac
 MOCK
 chmod +x "$tmp/bin/"*
@@ -108,5 +132,5 @@ wait "$wrapper" || rc=$?
 [[ "$rc" == 137 ]]
 sleep 5
 [[ ! -e "$tmp/hard-ready.escaped" && ! -e "$tmp/hardkill/build-complete" ]]
-python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["state"] != "finished"' "$tmp/hardkill.status.json"
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r == {"state":"finished","exit_code":143,"reason":"interrupted"}, r' "$tmp/hardkill.status.json"
 echo 'Public wrapper SIGKILL containment passed.'
