@@ -13,7 +13,22 @@ case "${1:-help}" in
    ;;
  doctor)
    rc=0
-   for port in 8000 8787; do
+   [[ $# == 1 || ( $# == 2 && "$2" == --legacy-defaults ) ]] || exit 64
+   base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+   if [[ "${2:-}" == --legacy-defaults ]]; then
+     ports=(8000 8787)
+     echo 'Checking explicitly selected legacy defaults, not a verified port assignment.'
+   elif [[ -e /var/lib/cptr-oneclick || -L /var/lib/cptr-oneclick ]]; then
+     if ! assignment="$(/usr/bin/python3 -I "$base/oneclick/host-ports.py" get backend)" ||
+        ! mcp="$(/usr/bin/python3 -I "$base/oneclick/host-ports.py" get mcp)"; then
+       echo 'Persistent ports cannot be verified. Run from the trusted installer as root; do not guess a port.' >&2
+       exit 73
+     fi
+     ports=("$assignment" "$mcp")
+   else
+     ports=(8000 8787)
+   fi
+   for port in "${ports[@]}"; do
      if curl --noproxy '*' --fail --silent --max-time 5 "http://127.0.0.1:$port/health" >/dev/null; then
        printf 'Loopback health %s: PASS\n' "$port"
      else
@@ -28,6 +43,6 @@ case "${1:-help}" in
    base="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
    exec bash "$base/oneclick/install-local-units.sh" --recover
    ;;
- help|--help) echo 'cptrctl status | doctor | recover-local-units | help';;
+ help|--help) echo 'cptrctl status | doctor [--legacy-defaults] | recover-local-units | help';;
  *) echo 'Unsupported command' >&2; exit 64;;
 esac
