@@ -24,6 +24,29 @@ case "${CPTR_COMPACT_RUNTIME:-0}" in
 esac
 umask 077
 mkdir -m 700 -- "$stage"
+# A parent's default POSIX ACL overrides umask on child creation. Remove
+# inherited ACLs only from this newly created, private, builder-owned root
+# before Git or UV can create descendants; never relax the seal verifier.
+python3 -I - "$stage" <<'PYACL'
+import errno, os, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("New stage must be private and builder-owned")
+    for name in ("system.posix_acl_default", "system.posix_acl_access"):
+        try:
+            os.removexattr(fd, name)
+        except OSError as exc:
+            if exc.errno not in (errno.ENODATA, errno.ENOTSUP):
+                raise
+    os.fchmod(fd, 0o700)
+finally:
+    os.close(fd)
+PYACL
+# UV may create its installation root with its own directory mode. Supply
+# a newly created private root instead; it remains subject to strict scans.
+mkdir -m 700 -- "$stage/python-runtime"
 checkout() {
   git init -q "$2"
   git -C "$2" remote add origin "$1"

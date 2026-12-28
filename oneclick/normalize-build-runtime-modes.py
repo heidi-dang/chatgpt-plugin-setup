@@ -15,7 +15,7 @@ def private_dir(path, uid):
     info = path.lstat()
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != uid
             or stat.S_IMODE(info.st_mode) != 0o700):
-        raise ValueError("Runtime normalization requires private builder directories")
+        raise ValueError(f"Runtime normalization requires private builder directory: {path} (mode {stat.S_IMODE(info.st_mode):04o})")
 
 
 def normalize(stage):
