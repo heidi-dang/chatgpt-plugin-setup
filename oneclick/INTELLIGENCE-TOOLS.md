@@ -57,3 +57,5 @@ conservative structural fallback. Semantic positions are one-based in FDX.
 Cold compiler indexes can take longer than warm queries.
 
 Large dependency requests automatically use compact, bounded, snapshot-bound pages. Follow pagination.next_offset and compare snapshot_sha256 until has_more is false; do not interpret a partial page as an exhaustive dependency result. Nested TypeScript configurations and private temporary JavaScript configs support mixed repositories without inserting an inferred config into the source tree. File index freshness is not compiler semantic completeness.
+
+Managed cargo, rustc and tsc launchers are also exposed when an unrelated trusted system compiler is not already present. The compiler toolchain remains in the verified provider generation. Native tree summaries prioritize shallow directories within their output cap so a large sibling cannot hide other repository roots.

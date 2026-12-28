@@ -1644,6 +1644,30 @@ index 277166e..16c85b5 100644
      });
      builder
  }
+diff --git a/crates/fdx/src/reader/tree.rs b/crates/fdx/src/reader/tree.rs
+index f309fbd..2b60c7a 100644
+--- a/crates/fdx/src/reader/tree.rs
++++ b/crates/fdx/src/reader/tree.rs
+@@ -98,7 +98,18 @@ pub fn tree_paths(path: &Path, options: &TreeOptions) -> Result<TreeResult> {
+         entries.push((entry, depth));
+     }
+ 
+-    // Check hard cap
++    // The walker is depth first; otherwise one large directory can consume
++    // the entire cap before its siblings are represented. Keep shallow
++    // entries first, directories before files, and stable lexical order.
++    entries.sort_by(|(a, ad), (b, bd)| {
++        ad.cmp(bd)
++            .then_with(|| {
++                b.file_type()
++                    .is_some_and(|t| t.is_dir())
++                    .cmp(&a.file_type().is_some_and(|t| t.is_dir()))
++            })
++            .then_with(|| a.path().cmp(b.path()))
++    });
+     let truncated = entries.len() > MAX_NODES;
+     if entries.len() > MAX_NODES {
+         entries.truncate(MAX_NODES);
 diff --git a/crates/fdx/src/serve.rs b/crates/fdx/src/serve.rs
 index 03132e3..b24aaf6 100644
 --- a/crates/fdx/src/serve.rs
@@ -2045,3 +2069,49 @@ index 6d973c3..3f7173d 100644
  #[test]
  fn missing_provider_is_negative_evidence_never() {
      let (_pd, repo, _g) = seed_provider("ok", "basic-ts.scip");
+diff --git a/crates/fdx/tests/test_tree.rs b/crates/fdx/tests/test_tree.rs
+index a566255..bbb480f 100644
+--- a/crates/fdx/tests/test_tree.rs
++++ b/crates/fdx/tests/test_tree.rs
+@@ -3,12 +3,7 @@ use std::path::PathBuf;
+ use std::process::Command;
+ 
+ fn fdx_bin() -> PathBuf {
+-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+-    let debug = manifest.join("../../target/debug/fdx");
+-    if debug.exists() {
+-        return debug;
+-    }
+-    manifest.join("../../target/release/fdx")
++    PathBuf::from(env!("CARGO_BIN_EXE_fdx"))
+ }
+ 
+ #[test]
+@@ -85,3 +80,27 @@ fn test_tree_depth_limit() {
+     // depth 2 means a/b/ should be shown but not c.txt
+     assert!(output.status.success());
+ }
++
++#[test]
++fn large_first_directory_cannot_hide_shallow_siblings() {
++    let dir = tempfile::tempdir().unwrap();
++    fs::create_dir(dir.path().join("a-large")).unwrap();
++    fs::create_dir(dir.path().join("z-src")).unwrap();
++    for i in 0..300 {
++        fs::write(
++            dir.path().join("a-large").join(format!("f{i}.rs")),
++            "fn f() {}",
++        )
++        .unwrap();
++    }
++    let tree = fdx::reader::tree::tree_paths(
++        dir.path(),
++        &fdx::reader::tree::TreeOptions {
++            depth: 2,
++            dirs_only: false,
++        },
++    )
++    .unwrap();
++    assert!(tree.truncated);
++    assert!(tree.root_node.children.iter().any(|x| x.name == "z-src"));
++}

@@ -19,9 +19,11 @@ class ProviderRuntimeTests(unittest.TestCase):
         self.assertIn("--ignore-scripts",(ROOT/"build-language-providers.sh").read_text())
     def test_existing_generation_is_verified_without_build(self):
         ensure=m["ensure"]
-        with patch.object(ensure.__globals__["os"].path,"lexists",return_value=True),patch.dict(ensure.__globals__,{"verify":Mock(),"install":Mock()}):
+        with patch.object(ensure.__globals__["os"].path,"lexists",return_value=True),patch.dict(ensure.__globals__,{"verify_runtime":Mock(),"ensure_launchers":Mock(),"verify_launchers":Mock(),"install":Mock()}):
             ensure()
-            ensure.__globals__["verify"].assert_called_once()
+            ensure.__globals__["verify_runtime"].assert_called_once()
+            ensure.__globals__["ensure_launchers"].assert_called_once()
+            ensure.__globals__["verify_launchers"].assert_called_once()
             ensure.__globals__["install"].assert_not_called()
     def test_launchers_target_only_managed_runtime(self):
         for name in m["NAMES"]:

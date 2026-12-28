@@ -42,33 +42,68 @@ def launcher_text(name):
         return '#!/bin/sh\nexec '+NODE+' '+str(GEN/'node_modules/@sourcegraph/scip-typescript/dist/src/main.js')+' "$@"\n'
     if name=='rust-analyzer':
         return '#!/bin/sh\nexport PATH="'+str(GEN/'rust/bin')+':$PATH"\nexport RUST_SRC_PATH="'+str(GEN/'rust/lib/rustlib/src/rust/library')+'"\nexec "'+str(GEN/'rust/bin/rust-analyzer')+'" "$@"\n'
+    if name=='tsc':
+        return '#!/bin/sh\nexec '+NODE+' '+str(GEN/'node_modules/typescript/bin/tsc')+' "$@"\n'
+    if name in ('cargo','rustc'):
+        return '#!/bin/sh\nexport PATH="'+str(GEN/'rust/bin')+':$PATH"\nexec "'+str(GEN/'rust/bin'/name)+'" "$@"\n'
     raise ValueError(name)
-NAMES=('typescript-language-server','scip-typescript','rust-analyzer')
+NAMES=('typescript-language-server','scip-typescript','rust-analyzer','tsc','cargo','rustc')
+COMPILERS={'tsc','cargo','rustc'}
+
 def validate(root):
     if digest(root/'package-lock.json')!=LOCK or digest(root/'rust/bin/rust-analyzer')!=ANALYZER:
         raise ValueError('Provider provenance mismatch')
     for name,version in [('typescript','6.0.3'),('typescript-language-server','6.1.0'),('@sourcegraph/scip-typescript','0.6.2')]:
         if json.loads((root/'node_modules'/name/'package.json').read_text())['version']!=version:raise ValueError('Provider version mismatch')
-def verify(probe=True):
+def verify_runtime():
     trusted_dir(ROOT);trusted_dir(BIN);trusted_dir(GEN)
     validate(GEN)
     m=GEN/'manifest.json';st=m.lstat()
     if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o600:raise ValueError('Untrusted manifest')
     if json.loads(m.read_text())!=manifest(GEN):raise ValueError('Provider tree mismatch')
+
+def existing_system_compiler(name):
+    if name not in COMPILERS:return None
+    found=shutil.which(name,path="/usr/bin:/bin")
+    if not found:return None
+    actual=pathlib.Path(found).resolve(strict=True);st=actual.stat()
+    if st.st_uid!=0 or st.st_mode&0o022 or not stat.S_ISREG(st.st_mode):raise ValueError("Untrusted existing compiler "+name)
+    return found
+
+def verify_launchers(probe=True):
     for name in NAMES:
-        p=BIN/name;st=p.lstat()
-        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o755 or p.read_text()!=launcher_text(name):raise ValueError('Untrusted launcher '+name)
+        p=BIN/name
+        if not os.path.lexists(p):
+            existing=existing_system_compiler(name)
+            if existing:p=pathlib.Path(existing)
+            else:raise ValueError("Missing managed launcher "+name)
+        else:
+            st=p.lstat()
+            if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o755 or p.read_text()!=launcher_text(name):raise ValueError('Untrusted launcher '+name)
         if probe:
             out=subprocess.check_output(['/usr/sbin/runuser','-u','cptr','--',str(p),'--version'],timeout=20,text=True,stderr=subprocess.STDOUT)
             print(name,out.strip())
     print('CPTR language provider runtime verified')
-def install(npm,rust):
-    trusted_dir(ROOT);trusted_dir(BIN)
+
+def verify(probe=True):
+    verify_runtime()
+    verify_launchers(probe)
+
+def ensure_launchers():
     for name in NAMES:
         p=BIN/name
         if os.path.lexists(p):
             st=p.lstat()
             if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or p.read_text()!=launcher_text(name):raise ValueError('Refusing unrelated executable: '+str(p))
+    for name in NAMES:
+        p=BIN/name
+        if not os.path.lexists(p) and not existing_system_compiler(name):
+            fd,temp=tempfile.mkstemp(prefix='.cptr-provider-',dir=BIN)
+            with os.fdopen(fd,'w') as f:f.write(launcher_text(name));os.fchmod(f.fileno(),0o755);f.flush();os.fsync(f.fileno())
+            os.link(temp,p);os.unlink(temp);fsync(BIN)
+
+def install(npm,rust):
+    trusted_dir(ROOT);trusted_dir(BIN)
     if not os.path.lexists(GEN):
         if digest(npm/'package-lock.json')!=LOCK or digest(rust/'bin/rust-analyzer')!=ANALYZER:raise ValueError('Unexpected source pin')
         stage=pathlib.Path(tempfile.mkdtemp(prefix='.providers-',dir=ROOT))
@@ -90,17 +125,14 @@ def install(npm,rust):
     else:
         trusted_dir(GEN);validate(GEN)
         if json.loads((GEN/'manifest.json').read_text())!=manifest(GEN):raise ValueError('Existing runtime differs')
-    for name in NAMES:
-        p=BIN/name
-        if not os.path.lexists(p):
-            fd,temp=tempfile.mkstemp(prefix='.cptr-provider-',dir=BIN)
-            with os.fdopen(fd,'w') as f:f.write(launcher_text(name));os.fchmod(f.fileno(),0o755);f.flush();os.fsync(f.fileno())
-            # Refuse to replace an unrelated launcher.
-            os.link(temp,p);os.unlink(temp);fsync(BIN)
-    verify()
+    verify_runtime()
+    ensure_launchers()
+    verify_launchers()
 def ensure():
     if os.path.lexists(GEN):
-        verify()
+        verify_runtime()
+        ensure_launchers()
+        verify_launchers()
         return
     uid=os.environ.get("SUDO_UID","")
     if not uid.isdecimal() or int(uid)<1000:raise ValueError("Authorized non-root provider build account required")

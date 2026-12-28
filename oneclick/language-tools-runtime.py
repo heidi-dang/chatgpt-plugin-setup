@@ -168,18 +168,20 @@ FDX_SOURCE="72badcd42b6e1bf3932f1f773e512d6c52c1b47e"
 FDX_LOCK="fc04189b4eb0deb60bbabca19b61df568cc7383501c46a831013d29ad02b1607"
 FDX_RUST="1.101.0"
 FDX_FIRST_PATCH="1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd"
-FDX_PREVIOUS_PATCH="66e60969a316b7d2c1ea4ce21a893ce002f25f282b1474f3f9328bff29266e53"
+FDX_SECOND_PATCH="66e60969a316b7d2c1ea4ce21a893ce002f25f282b1474f3f9328bff29266e53"
+FDX_PREVIOUS_PATCH="cb2fa9e8f3670f1579597dfc681bfb334bf467a9e95506175112df74239c84e7"
 FDX_FIRST_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
-FDX_PREVIOUS_TREE="596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7"
-FDX_PATCH="cb2fa9e8f3670f1579597dfc681bfb334bf467a9e95506175112df74239c84e7"
-FDX_TREE="44e7b58d9aac19d36be47b166b76207f88a27bf5"
+FDX_SECOND_TREE="596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7"
+FDX_PREVIOUS_TREE="44e7b58d9aac19d36be47b166b76207f88a27bf5"
+FDX_PATCH="0c6426635970e165021cc135f2fd825e24b38c5445c65397d71a93e01237e8e2"
+FDX_TREE="c5beb09e5dd1eea1f85090cd3a308c41e1ed1f0e"
 
 
 def fdx_receipt(value,allow_legacy=False):
     fields={"source","cargo_lock","rust","sha256","size"}
     legacy=isinstance(value,dict) and set(value)==fields
     permitted={(FDX_PATCH,FDX_TREE)}
-    if allow_legacy:permitted.update(((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE),(FDX_FIRST_PATCH,FDX_FIRST_TREE)))
+    if allow_legacy:permitted.update(((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE),(FDX_FIRST_PATCH,FDX_FIRST_TREE),(FDX_SECOND_PATCH,FDX_SECOND_TREE)))
     patched=(isinstance(value,dict) and set(value)==fields|{"patch","source_tree"}
              and (value["patch"],value["source_tree"]) in permitted)
     if (not (patched or (legacy and allow_legacy))
