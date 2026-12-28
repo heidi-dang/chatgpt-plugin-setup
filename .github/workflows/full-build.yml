@@ -51,6 +51,19 @@ jobs:
           sudo test ! -e /opt/cptr-toolchain && sudo test ! -L /opt/cptr-toolchain
           sudo install -d -o root -g root -m 0755 /opt/cptr-toolchain/bin
           sudo install -o root -g root -m 0755 "$node_binary" /opt/cptr-toolchain/bin/node
+          # Native language providers run under an empty environment and
+          # depend on the complete managed toolchain rather than runner PATH.
+          node_root="$(dirname "$(dirname "$node_binary")")"
+          npm_cli="$(realpath -e -- "$(command -v npm)")"
+          test "$npm_cli" = "$node_root/lib/node_modules/npm/bin/npm-cli.js"
+          sudo install -d -o root -g root -m 0755 /opt/cptr-toolchain/lib/node_modules
+          sudo cp -a -- "$node_root/lib/node_modules/npm" /opt/cptr-toolchain/lib/node_modules/npm
+          sudo chown -hR root:root /opt/cptr-toolchain/lib
+          sudo chmod -R go-w /opt/cptr-toolchain/lib
+          sudo ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/cptr-toolchain/bin/npm
+          sudo install -o root -g root -m 0755 "$(realpath -e -- "$(command -v uv)")" /opt/cptr-toolchain/bin/uv
+          sudo -u "$(id -un)" env -i PATH=/opt/cptr-toolchain/bin:/usr/bin:/bin npm --version
+          sudo -u "$(id -un)" env -i PATH=/opt/cptr-toolchain/bin:/usr/bin:/bin uv --version
           sudo python3 -I oneclick/node_runtime.py
           sudo bash install.sh --provision-fresh-host
           sudo chown "$(id -u):$(id -g)" /opt/cptr/releases
