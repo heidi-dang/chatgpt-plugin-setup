@@ -113,6 +113,26 @@ class QualificationTests(unittest.TestCase):
     def journal(self):
         return self.state / "qualification.json"
 
+    def test_nested_unit_verification_can_take_its_transaction_lock(self):
+        # The orchestrator already serializes both transactions using the
+        # global installer lock. Qualification's private lock must not
+        # self-deadlock the installed-unit verifier's independent local lock.
+        import fcntl
+        seen = []
+        def verify_installed():
+            fd = os.open(self.state / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append(True)
+            finally:
+                os.close(fd)
+        tx = MODULE.QualificationTransaction(
+            self.state, self.config, self.units, self.binding,
+            run=self.systemd, probe=self.probe, verify_installed=verify_installed)
+        self.assertEqual(tx.run_mode("fresh"), "qualified")
+        self.assertEqual(tx.run_mode("verify"), "qualified")
+        self.assertEqual(len(seen), 2)
+
     def test_fresh_verify_status_and_no_boot_enablement(self):
         self.assertEqual(self.tx().run_mode("status"), "none")
         self.assertEqual(self.tx().run_mode("fresh"), "qualified")

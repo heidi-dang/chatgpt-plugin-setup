@@ -704,7 +704,7 @@ with patch.object(orch,"verify_prebuilt_stage",side_effect=interrupted),patch("p
     orch.publish_prebuilt(Path(sys.argv[6]),sys.argv[7])
 raise SystemExit(91)
 """
-                child = subprocess.run([sys.executable,"-c",program,str(ONECLICK/"development-orchestrator.py"),
+                child = subprocess.run([sys.executable,"-B","-c",program,str(ONECLICK/"development-orchestrator.py"),
                                         str(self.base),str(self.host),str(self.uid),str(self.gid),
                                         str(stage),str(self.release_path())],timeout=20)
                 self.assertEqual(child.returncode,-signal.SIGKILL)

@@ -91,7 +91,10 @@ class QualificationTransaction:
             raise QualificationError("Untrusted qualification state")
         self.binding_inode = (info.st_dev, info.st_ino)
         self.path = self.state / "qualification.json"
-        self.lock_path = self.state / "lock"
+        # The global installer lock serializes orchestration with the unit
+        # transaction. Use a distinct local journal lock: the installed-unit
+        # verifier must acquire its own "lock" while qualification is active.
+        self.lock_path = self.state / "qualification.lock"
         self.run = run
         self.probe = probe or (lambda: None)
         self.verify_installed = verify_installed or (lambda: None)
