@@ -32,6 +32,17 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Serial remains the default. Opt in only after qualifying shard isolation
+# and the exact collected node-ID union for the candidate source tuple.
+shards="${CPTR_BACKEND_TEST_SHARDS:-1}"
+case "$shards" in
+  1) ;;
+  2|3|4)
+    /usr/bin/python3 -IB "$(dirname "$(realpath -e -- "$0")")/backend-test-shards.py" launch "$repo" "$scratch" "$shards"
+    exit 0
+    ;;
+  *) echo 'CPTR_BACKEND_TEST_SHARDS must be 1–4' >&2; exit 64 ;;
+esac
 mkdir -m 0700 "$scratch/data"
 export TMPDIR="$scratch" CPTR_DATA_DIR="$scratch/data" PYTHONDONTWRITEBYTECODE=1
 cd "$repo"
