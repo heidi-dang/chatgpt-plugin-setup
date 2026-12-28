@@ -58,6 +58,41 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(m.authenticate(raw,sig,pub,digest,platform,pins)["platform"],platform)
             with self.assertRaisesRegex(ValueError,"Invalid manifest signature"):
                 m.authenticate(raw+b" ",sig,pub,digest,platform,pins)
+            # Some OpenSSL ECDSA implementations verify a valid DER prefix
+            # while ignoring trailing bytes depending on the encoded length.
+            # Exercise enough independent real signatures to catch this.
+            for _ in range(32):
+                signed = with_key("dgst", "-sha256", "-sign", path, data=raw)
+                with self.assertRaisesRegex(ValueError, "Invalid manifest signature"):
+                    m.authenticate(raw, signed + b"forged", pub, digest, platform, pins)
+        finally:
+            os.close(fd)
+
+    def test_rsa_manifest_signature_exact_width(self):
+        import hashlib
+        import os
+        import subprocess
+        cmd = ["/usr/bin/openssl"]
+        key = subprocess.run(cmd + ["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+                             capture_output=True, check=True).stdout
+        fd = os.memfd_create("fixture-rsa-key")
+        try:
+            os.write(fd, key)
+            path = f"/proc/self/fd/{fd}"
+            pub = subprocess.run(cmd + ["pkey", "-in", path, "-pubout"],
+                                 pass_fds=(fd,), capture_output=True, check=True).stdout
+            pins = dict.fromkeys(("backend", "plugin", "extension"), "a"*40)
+            platform = "ubuntu-24.04-amd64"
+            raw = json.dumps(dict(version=1, platform=platform, sources=pins, qualified=True,
+                                  artifacts=[dict(name=n, sha256="b"*64, size=1, url="https://example.invalid/"+n)
+                                             for n in ("sbom.json", "qualification.json")])).encode()
+            sig = subprocess.run(cmd + ["dgst", "-sha256", "-sign", path], input=raw,
+                                 pass_fds=(fd,), capture_output=True, check=True).stdout
+            digest = hashlib.sha256(pub).hexdigest()
+            self.assertEqual(m.authenticate(raw, sig, pub, digest, platform, pins)["platform"], platform)
+            for invalid in (sig + b"extra", sig[:-1]):
+                with self.assertRaisesRegex(ValueError, "Invalid manifest signature"):
+                    m.authenticate(raw, invalid, pub, digest, platform, pins)
         finally:
             os.close(fd)
 

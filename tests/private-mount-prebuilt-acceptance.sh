@@ -15,7 +15,7 @@ if [[ "${1:-}" == --inside ]]; then
     if (( rc != 0 )); then
       for log in "$fixture"/*.log; do
         [[ -f "$log" ]] || continue
-        printf '--- %s ---\n' "${log##*/}" >&2
+        printf -- '--- %s ---\n' "${log##*/}" >&2
         cat "$log" >&2
       done
     fi

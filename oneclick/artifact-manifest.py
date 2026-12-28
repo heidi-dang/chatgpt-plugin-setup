@@ -59,6 +59,63 @@ def validate(raw, platform, pins):
         raise ValueError("Missing qualification evidence")
     return m
 
+def der_value(data, offset, tag):
+    """Read one definite-length, minimally encoded DER element."""
+    if offset + 2 > len(data) or data[offset] != tag:
+        raise ValueError("Invalid manifest signature encoding")
+    length = data[offset + 1]
+    start = offset + 2
+    if length & 0x80:
+        width = length & 0x7f
+        if not 1 <= width <= 4 or start + width > len(data) or data[start] == 0:
+            raise ValueError("Invalid manifest signature encoding")
+        length = int.from_bytes(data[start:start + width], "big")
+        start += width
+        if length < 128:
+            raise ValueError("Invalid manifest signature encoding")
+    end = start + length
+    if end > len(data):
+        raise ValueError("Invalid manifest signature encoding")
+    return data[start:end], end
+
+
+def positive_der_integer(data, offset):
+    value, end = der_value(data, offset, 0x02)
+    if (not value or value[0] & 0x80
+            or (len(value) > 1 and value[0] == 0 and not value[1] & 0x80)
+            or not any(value)):
+        raise ValueError("Invalid manifest signature encoding")
+    return value.lstrip(b"\0"), end
+
+
+def validate_signature_encoding(signature, public_der):
+    """Require the entire signature, not just a prefix accepted by OpenSSL."""
+    spki, end = der_value(public_der, 0, 0x30)
+    if end != len(public_der):
+        raise ValueError("Invalid manifest signature encoding")
+    algorithm, pos = der_value(spki, 0, 0x30)
+    oid, _ = der_value(algorithm, 0, 0x06)
+    key_bits, end = der_value(spki, pos, 0x03)
+    if end != len(spki) or not key_bits or key_bits[0] != 0:
+        raise ValueError("Invalid manifest signature encoding")
+    if oid in (bytes.fromhex("2a8648ce3d0201"), bytes.fromhex("2a8648ce380401")):
+        # ECDSA/DSA signatures are exactly a SEQUENCE of two positive integers.
+        pair, end = der_value(signature, 0, 0x30)
+        _, pos = positive_der_integer(pair, 0)
+        _, pair_end = positive_der_integer(pair, pos)
+        if end != len(signature) or pair_end != len(pair):
+            raise ValueError("Invalid manifest signature encoding")
+    elif oid in (bytes.fromhex("2a864886f70d010101"), bytes.fromhex("2a864886f70d01010a")):
+        # RSA and RSA-PSS signatures have exactly the modulus width.
+        key, end = der_value(key_bits[1:], 0, 0x30)
+        modulus, pos = positive_der_integer(key, 0)
+        _, key_end = positive_der_integer(key, pos)
+        if end != len(key_bits) - 1 or key_end != len(key) or len(signature) != len(modulus):
+            raise ValueError("Invalid manifest signature encoding")
+    else:
+        raise ValueError("Invalid manifest signature key algorithm")
+
+
 def authenticate(raw, signature, public_key, expected_key_sha256, platform, pins):
     """Verify exact bytes with an externally pinned PEM key; no implicit trust."""
     import os
@@ -78,6 +135,13 @@ def authenticate(raw, signature, public_key, expected_key_sha256, platform, pins
             os.lseek(fd, 0, os.SEEK_SET)
             fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
         message, sig, key = [f"/proc/self/fd/{fd}" for fd in descriptors]
+        public_der = subprocess.run(
+            ["/usr/bin/openssl", "pkey", "-pubin", "-in", key, "-outform", "DER"],
+            pass_fds=(descriptors[2],), capture_output=True, timeout=10,
+        )
+        if public_der.returncode or not public_der.stdout or len(public_der.stdout) > 65536:
+            raise ValueError("Invalid manifest signature key")
+        validate_signature_encoding(signature, public_der.stdout)
         result = subprocess.run(["/usr/bin/openssl", "dgst", "-sha256", "-verify", key, "-signature", sig, message], pass_fds=tuple(descriptors), capture_output=True, timeout=10)
         if result.returncode:
             raise ValueError("Invalid manifest signature")
