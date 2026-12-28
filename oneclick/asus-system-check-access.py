@@ -151,9 +151,11 @@ def provision(release):
         bootstrap=dict(line.split("=",1) for line in old.decode("ascii").splitlines())["CPTR_API_TOKEN"]
         p,key=plan_for(binding,connector,hashlib.sha256(bootstrap.encode()).hexdigest())
         verify_workspace()
+        scope_helper=BASE/"asus-development-access.py"
+        effective=runpy.run_path(str(scope_helper))["effective_scopes"](p) if scope_helper.is_file() else SCOPES
         subprocess.run(["/usr/sbin/runuser","-u","cptr","--","/usr/bin/env","CPTR_DATA_DIR=/var/lib/cptr/data",
                         release+"/computer/.venv/bin/python","-I","-c",DB_CODE],
-                       input=json.dumps(p),text=True,check=True,capture_output=True,timeout=45)
+                       input=json.dumps({**p,"scopes":effective}),text=True,check=True,capture_output=True,timeout=45)
         remote_scope_check(p,key,ports["backend"])
         new=C["scoped_env"](connector["port"],p,key)
         marker=hashlib.sha256(record(p)).hexdigest().encode()+b"\n"
