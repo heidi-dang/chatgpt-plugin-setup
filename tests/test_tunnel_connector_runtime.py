@@ -16,6 +16,21 @@ class ConnectorTests(unittest.TestCase):
             self.assertNotEqual(self.m.inventory(root)[0],digest)
             (root/"external").symlink_to("/etc/passwd")
             with self.assertRaises(ValueError):self.m.inventory(root)
+    def test_atomic_bound_profile_upgrade_and_rollback(self):
+        import os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"profile"
+            path.write_bytes(b"old");path.chmod(0o600)
+            reader=self.m.T["read_file"]
+            with patch.dict(self.m.T,{"read_file":lambda p,**kw: reader(p,uid=os.getuid(),**kw)}):
+                self.m.replace_bound(path,b"old",b"new",0o600)
+                self.assertEqual(path.read_bytes(),b"new")
+                self.m.replace_bound(path,b"old",b"new",0o600)
+                with self.assertRaises(ValueError):self.m.replace_bound(path,b"foreign",b"unknown",0o600)
+                self.m.replace_bound(path,b"new",b"old",0o600)
+                self.assertEqual(path.read_bytes(),b"old")
+
     def test_connector_unit_and_tunnel_dropin(self):
         commit="a"*40
         u=self.m.connector_unit(commit)

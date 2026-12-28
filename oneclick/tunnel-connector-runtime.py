@@ -9,6 +9,7 @@ import runpy
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -86,7 +87,8 @@ def tunnel_dropin(port,health):
 
 def profile(binding,plan):
     p=json.loads(T["read_file"](PROFILE,mode=0o600))
-    if (set(p)!={"version","release","artifact_digest","plugin_commit","dist_digest","port","health_port"}
+    if (set(p) not in ({"version","release","artifact_digest","plugin_commit","dist_digest","port","health_port"}, {"version","release","artifact_digest","plugin_commit","dist_digest","port","health_port","headless"})
+        or ("headless" in p and p["headless"] is not True)
         or p["version"]!=1 or p["release"]!=binding["release"] or p["artifact_digest"]!=binding["artifact_digest"]
         or p["health_port"]!=plan["health_port"] or not re.fullmatch("[a-f0-9]{40}",p["plugin_commit"])
         or not re.fullmatch("[a-f0-9]{64}",p["dist_digest"]) or type(p["port"]) is not int
@@ -102,7 +104,7 @@ def expected_env(port):
     return ("\n".join(f"PORT={port}" if x.startswith("PORT=") else x for x in lines)+"\n").encode()
 
 
-def verify(p):
+def verify_runtime(p):
     root=ROOT/p["plugin_commit"]
     T["trusted_dir"](ROOT,0o755);T["trusted_dir"](root,0o755)
     digest,files=inventory(root/"dist",sealed=True)
@@ -112,27 +114,18 @@ def verify(p):
         raise ValueError("Connector dependency binding changed")
     if T["read_file"](root/"package.json",mode=0o444)!=T["read_file"](Path(p["release"])/"plugin/package.json"):
         raise ValueError("Connector package binding changed")
+
+
+def verify(p):
+    verify_runtime(p)
     if T["read_file"](UNIT,mode=0o644)!=connector_unit(p["plugin_commit"]).encode():
         raise ValueError("Connector unit changed")
     if T["read_file"](CONFIG/"connector.env",mode=0o600)!=expected_env(p["port"]):
         raise ValueError("Connector environment changed")
 
 
-def prepare(binding,ports,plan,dist,commit,digest):
-    if not re.fullmatch("[a-f0-9]{40}",commit) or not re.fullmatch("[a-f0-9]{64}",digest):
-        raise ValueError("Invalid connector identity")
-    actual,files=inventory(dist)
-    if actual!=digest or "server/index.js" not in files:raise ValueError("Connector artifact digest mismatch")
-    if os.path.lexists(PROFILE):
-        p=profile(binding,plan)
-        if p["plugin_commit"]!=commit or p["dist_digest"]!=digest:raise ValueError("Existing connector immutable identity differs")
-    else:
-        if any(os.path.lexists(path) for path in (ROOT,UNIT,CONFIG/"connector.env",DROPIN)):
-            raise ValueError("Unmanaged connector resources exist")
-        port=T["select_health_port"]({**ports,"health":plan["health_port"]},[8789,*range(18789,18916)])
-        p={"version":1,"release":binding["release"],"artifact_digest":binding["artifact_digest"],
-           "plugin_commit":commit,"dist_digest":digest,"port":port,"health_port":plan["health_port"]}
-        T["ensure_file"](PROFILE,(json.dumps(p,sort_keys=True)+"\n").encode(),0o600)
+def publish_runtime(p,files):
+    commit=p["plugin_commit"]
     root=ROOT/commit
     for d in (ROOT,root,root/"dist"):
         T["ensure_dir"](d,0o755,recover_private=True)
@@ -150,6 +143,25 @@ def prepare(binding,ports,plan,dist,commit,digest):
         T["sync_dir"](root)
     pkg=T["read_file"](Path(p["release"])/"plugin/package.json")
     T["ensure_file"](root/"package.json",pkg,0o444)
+    verify_runtime(p)
+
+
+def prepare(binding,ports,plan,dist,commit,digest):
+    if not re.fullmatch("[a-f0-9]{40}",commit) or not re.fullmatch("[a-f0-9]{64}",digest):
+        raise ValueError("Invalid connector identity")
+    actual,files=inventory(dist)
+    if actual!=digest or "server/index.js" not in files:raise ValueError("Connector artifact digest mismatch")
+    if os.path.lexists(PROFILE):
+        p=profile(binding,plan)
+        if p["plugin_commit"]!=commit or p["dist_digest"]!=digest:raise ValueError("Existing connector immutable identity differs")
+    else:
+        if any(os.path.lexists(path) for path in (ROOT,UNIT,CONFIG/"connector.env",DROPIN)):
+            raise ValueError("Unmanaged connector resources exist")
+        port=T["select_health_port"]({**ports,"health":plan["health_port"]},[8789,*range(18789,18916)])
+        p={"version":1,"release":binding["release"],"artifact_digest":binding["artifact_digest"],
+           "plugin_commit":commit,"dist_digest":digest,"port":port,"health_port":plan["health_port"]}
+        T["ensure_file"](PROFILE,(json.dumps(p,sort_keys=True)+"\n").encode(),0o600)
+    publish_runtime(p,files)
     T["ensure_file"](CONFIG/"connector.env",expected_env(p["port"]),0o600)
     T["ensure_file"](UNIT,connector_unit(commit).encode(),0o644)
     verify(p)
@@ -185,11 +197,15 @@ def authenticated_catalog(p,bearer):
           "io.modelcontextprotocol/clientCapabilities":{}}
     result=request("server/discover",{"_meta":meta},{**headers,"MCP-Protocol-Version":"2026-07-28","Mcp-Method":"server/discover"})
     if "error" in result or "result" not in result:raise ValueError("Modern discovery failed")
+    if p.get("headless") and "resources" in result["result"].get("capabilities",{}):
+        raise ValueError("Private headless connector advertises unreadable resources")
     for modern in (False,True):
         result=request("tools/list",{"_meta":meta} if modern else {},{**headers,**({"MCP-Protocol-Version":"2026-07-28","Mcp-Method":"tools/list"} if modern else {})})
         tools=result["result"]["tools"]
         if not tools or any(t.get("_meta",{}).get("securitySchemes")!=[{"type":"noauth"}] for t in tools):
             raise ValueError("Private connector tool metadata mismatch")
+        if p.get("headless") and any("ui" in t.get("_meta",{}) or "openai/outputTemplate" in t.get("_meta",{}) for t in tools):
+            raise ValueError("Headless connector advertises widget templates")
     if "cptr_workspace" in {t["name"] for t in tools}:
         result=request("tools/call",{"name":"cptr_workspace","arguments":{"action":"list","payload":{}}},headers)
         if "error" in result or result.get("result",{}).get("isError"):
@@ -259,18 +275,110 @@ def switch(p,plan,bearer):
         raise
 
 
+def record_bytes(value):
+    return (json.dumps(value,sort_keys=True)+"\n").encode()
+
+
+def replace_bound(path,old,new,mode):
+    current=T["read_file"](path,mode=mode,limit=max(len(old),len(new)))
+    if current==new:return
+    if current!=old:raise ValueError("Unexpected connector transition input")
+    fd,tmp=tempfile.mkstemp(prefix=".connector-upgrade-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            os.fchmod(stream.fileno(),mode);stream.write(new);stream.flush();os.fsync(stream.fileno())
+        os.replace(tmp,path);T["sync_dir"](path.parent)
+    finally:
+        if os.path.lexists(tmp):os.unlink(tmp)
+
+
+def wait_catalog(p,bearer):
+    deadline=time.monotonic()+35
+    while time.monotonic()<deadline:
+        try:
+            if active("cptr-tunnel-mcp.service"):
+                authenticated_catalog(p,bearer)
+                return
+        except (urllib.error.URLError,TimeoutError):pass
+        time.sleep(1)
+    raise ValueError("Private connector upgrade readiness failed")
+
+
+def wait_tunnel(plan):
+    unit="cptr-tunnel.service"
+    if not active(unit):subprocess.run(["systemctl","start",unit],check=True,timeout=60)
+    deadline=time.monotonic()+75
+    while time.monotonic()<deadline:
+        if T["ready"](plan):return
+        time.sleep(2)
+    raise ValueError("Tunnel readiness failed after connector upgrade")
+
+
+def upgrade(binding,ports,plan,dist,commit,digest,bearer):
+    if not re.fullmatch("[a-f0-9]{40}",commit) or not re.fullmatch("[a-f0-9]{64}",digest):
+        raise ValueError("Invalid upgrade identity")
+    actual,files=inventory(dist)
+    if actual!=digest:raise ValueError("Invalid upgrade artifact digest")
+    current=profile(binding,plan)
+    if (not os.path.lexists(DROPIN) or T["read_file"](DROPIN,mode=0o644)!=tunnel_dropin(current["port"],current["health_port"]).encode()):
+        raise ValueError("Private connector not switched")
+    journal=STATE/("connector-upgrade-"+commit+".json")
+    if os.path.lexists(journal):
+        intent=json.loads(T["read_file"](journal,mode=0o600))
+        old,new=intent["old"],intent["new"]
+        if (new["plugin_commit"]!=commit or new["dist_digest"]!=digest or not new.get("headless")
+            or current not in (old,new) or new["release"]!=binding["release"] or new["artifact_digest"]!=binding["artifact_digest"]
+            or old["port"]!=new["port"] or old["health_port"]!=new["health_port"]):
+            raise ValueError("Connector upgrade intent mismatch")
+    else:
+        verify(current)
+        old=current
+        new={**old,"plugin_commit":commit,"dist_digest":digest,"headless":True}
+        if old==new:
+            authenticated_catalog(new,bearer);wait_tunnel(plan);return
+        T["ensure_file"](journal,record_bytes({"old":old,"new":new,"version":1}),0o600)
+    publish_runtime(new,files)
+    oldunit=connector_unit(old["plugin_commit"]).encode()
+    newunit=connector_unit(new["plugin_commit"]).encode()
+    if current==new and T["read_file"](UNIT,mode=0o644)==newunit and active("cptr-tunnel-mcp.service"):
+        try:
+            authenticated_catalog(new,bearer);wait_tunnel(plan);return
+        except (ValueError,urllib.error.URLError,TimeoutError):
+            # A controller may have committed files but died before the
+            # service restarted. Replay the bound transition rather than
+            # accepting the still-running prior generation.
+            pass
+    try:
+        replace_bound(UNIT,oldunit,newunit,0o644)
+        replace_bound(PROFILE,record_bytes(old),record_bytes(new),0o600)
+        verify(new)
+        subprocess.run(["systemd-analyze","verify",str(UNIT)],check=True,timeout=30)
+        subprocess.run(["systemctl","daemon-reload"],check=True,timeout=30)
+        subprocess.run(["systemctl","restart","cptr-tunnel-mcp.service"],check=True,timeout=60)
+        wait_catalog(new,bearer);wait_tunnel(plan)
+        print("Private headless connector upgraded; original release, credentials and tunnel transport preserved")
+    except BaseException:
+        replace_bound(UNIT,newunit,oldunit,0o644)
+        replace_bound(PROFILE,record_bytes(new),record_bytes(old),0o600)
+        subprocess.run(["systemctl","daemon-reload"],check=True,timeout=30)
+        subprocess.run(["systemctl","restart","cptr-tunnel-mcp.service"],check=True,timeout=60)
+        wait_catalog(old,bearer);wait_tunnel(plan)
+        raise
+
+
 def main(args):
     if len(args)==2 and args[0]=="fingerprint":
         print(inventory(args[1])[0]);return
     if os.geteuid()!=0:raise ValueError("Root required")
     os.umask(0o077)
     T["trusted_dir"](BASE)
-    if len(args)<2 or args[0] not in ("prepare","switch","status"):raise ValueError("Invalid connector action")
+    if len(args)<2 or args[0] not in ("prepare","switch","status","upgrade"):raise ValueError("Invalid connector action")
     action,release,*rest=args
     with runpy.run_path(str(BASE/"global-installer-lock.py"))["locked"]():
         binding,ports,bearer=T["current_binding"](release)
         plan=T["read_plan"](binding,ports);T["verify_prepared"](plan)
         if action=="prepare" and len(rest)==3:prepare(binding,ports,plan,*rest);return
+        if action=="upgrade" and len(rest)==3:upgrade(binding,ports,plan,*rest,bearer);return
         if rest:raise ValueError("Unexpected connector arguments")
         p=profile(binding,plan);verify(p)
         if action=="switch":switch(p,plan,bearer)
@@ -278,7 +386,7 @@ def main(args):
             switched=os.path.lexists(DROPIN)
             if switched and T["read_file"](DROPIN,mode=0o644)!=tunnel_dropin(p["port"],p["health_port"]).encode():
                 raise ValueError("Unexpected connector drop-in")
-            print(f"private_connector_port={p['port']} active={active('cptr-tunnel-mcp.service')} switched={switched}")
+            print(f"private_connector_port={p['port']} active={active('cptr-tunnel-mcp.service')} switched={switched} headless={bool(p.get('headless'))}")
 
 if __name__=="__main__":
     try:main(sys.argv[1:])

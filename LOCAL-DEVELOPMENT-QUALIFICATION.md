@@ -119,3 +119,11 @@ sudo bash install.sh --private-tunnel-connector status /opt/cptr/releases/RELEAS
 ```
 
 The managed connector uses a distinct persistent loopback port, sealed original dependencies, private root-controlled environment, and a separate service required by the tunnel on boot. Switch only after modern/legacy authenticated discovery, no-extra-OAuth metadata, unauthenticated rejection, and actual read-only backend call pass. Only the new tunnel restarts, with rollback on readiness failure; original CPTR backend/MCP and independent simple-mcp tunnel stay intact. ChatGPT-side setup still requires an actual successful connector discovery attempt.
+
+A private outbound tunnel by itself has no ChatGPT-browser-reachable HTTPS origin for Live Workbench. The private profile therefore remains tool-only, without publishing a widget resource or relaxing the HTTPS/CSP checks. Public/OAuth profile resources and metadata retain their existing behaviour. A subsequent verified connector-only build may be applied with:
+
+```bash
+sudo bash install.sh --private-tunnel-connector upgrade /opt/cptr/releases/RELEASE /path/to/verified/plugin/dist PLUGIN_COMMIT DIST_DIGEST
+```
+
+The upgrade preserves a root-controlled old/new profile intent, both immutable connector runtimes, and the original sealed release. It reuses the same private listener and bearer, atomically changes the dedicated connector unit/profile, restarts only the dedicated connector, verifies authenticated tool-only discovery and tunnel readiness, and replays the previous profile if the readiness check fails.
