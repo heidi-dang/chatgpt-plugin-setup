@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Publish isolated, pinned language providers without altering the sealed CPTR release."""
-import os, sys, stat, hashlib, json, shutil, tempfile, subprocess, pathlib, pwd
+import os, sys, stat, hashlib, json, shutil, tempfile, subprocess, pathlib, pwd, runpy
 ROOT=pathlib.Path('/opt/cptr-intelligence')
 BIN=pathlib.Path('/usr/local/bin')
 NODE='/opt/cptr-toolchain/bin/node'
 LOCK='05724dc484aa77f94e124fd66b2e122c4556311889abe7ce3072a36671e45461'
 ANALYZER='eb43443b5f147fef5e9cf4ce98e3f79ae6ae0b50d5d185ac0077aad07b02bf91'
 GEN=ROOT/('providers-ts6-rust1.101-'+LOCK[:12])
+def private_stage(parent,prefix):
+    # Reuse the root-owned intelligence staging boundary for provider trees.
+    helper=pathlib.Path(__file__).resolve().with_name("language-tools-runtime.py")
+    return runpy.run_path(str(helper))["private_stage"](parent,prefix)
 def digest(p):
     h=hashlib.sha256()
     with p.open('rb') as f:
@@ -106,7 +110,7 @@ def install(npm,rust):
     trusted_dir(ROOT);trusted_dir(BIN)
     if not os.path.lexists(GEN):
         if digest(npm/'package-lock.json')!=LOCK or digest(rust/'bin/rust-analyzer')!=ANALYZER:raise ValueError('Unexpected source pin')
-        stage=pathlib.Path(tempfile.mkdtemp(prefix='.providers-',dir=ROOT))
+        stage=private_stage(ROOT,'.providers-')
         # No source symlinks are followed; root stage is inaccessible until verified.
         shutil.copytree(npm/'node_modules',stage/'node_modules',symlinks=True)
         shutil.copyfile(npm/'package-lock.json',stage/'package-lock.json')
@@ -138,7 +142,7 @@ def ensure():
     if not uid.isdecimal() or int(uid)<1000:raise ValueError("Authorized non-root provider build account required")
     account=pwd.getpwuid(int(uid))
     if account.pw_name in ("root","cptr"):raise ValueError("Unsafe provider build account")
-    base=pathlib.Path(tempfile.mkdtemp(prefix="cptr-provider-builder-",dir="/var/tmp"))
+    base=private_stage("/var/tmp","cptr-provider-builder-")
     os.chown(base,account.pw_uid,account.pw_gid)
     source=pathlib.Path(__file__).resolve().parent
     for name in ("build-language-providers.sh","supervise-build.py","intelligence-providers-package.json","intelligence-providers-lock.json"):

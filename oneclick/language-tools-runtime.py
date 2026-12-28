@@ -2,6 +2,7 @@
 """Pinned, separately managed CPTR language tools; never modify a sealed release."""
 import hashlib
 import ctypes
+import errno
 import io
 import json
 import os
@@ -35,6 +36,23 @@ def trusted_dir(path,mode):
     if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=mode:
         raise ValueError(f"Untrusted intelligence path: {path}")
 
+def private_stage(parent, prefix):
+    # A private parent mode alone does not suppress inherited default ACLs.
+    # Strip ACLs only from the fresh, owned staging inode, before extraction.
+    stage=Path(tempfile.mkdtemp(prefix=prefix,dir=parent))
+    fd=os.open(stage,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(fd)
+        if info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700:
+            raise ValueError("Unsafe new intelligence stage")
+        for name in ("system.posix_acl_default","system.posix_acl_access"):
+            try:os.removexattr(fd,name)
+            except OSError as exc:
+                if exc.errno not in (errno.ENODATA,errno.ENOTSUP):raise
+        os.fchmod(fd,0o700)
+    finally:os.close(fd)
+    return stage
+
 def verified_bytes(path,spec):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,"rb") as f:
@@ -50,6 +68,13 @@ def unpack_pyright(data,destination):
     # The archive is already authenticated at the byte level. Reject all
     # non-regular members and paths outside the npm package prefix.
     names=set();total=0
+    def ensure_directory(path):
+        # pathlib parents=True creates intermediate parents with 0777
+        # rather than the requested mode. Set each component explicitly.
+        current=destination
+        for part in path.relative_to(destination).parts:
+            current=current/part
+            current.mkdir(exist_ok=True,mode=0o755)
     with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as t:
         for m in t:
             path=PurePosixPath(m.name)
@@ -60,9 +85,9 @@ def unpack_pyright(data,destination):
             names.add(str(path));total+=m.size
             if total>40*1024*1024:raise ValueError("Pyright archive exceeds extraction bound")
             target=destination.joinpath(*path.parts)
-            if m.isdir():target.mkdir(parents=True,exist_ok=True,mode=0o755)
+            if m.isdir():ensure_directory(target)
             else:
-                target.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
+                ensure_directory(target.parent)
                 with target.open("xb") as out:
                     out.write(t.extractfile(m).read())
                     os.fchmod(out.fileno(),0o644)
@@ -82,7 +107,7 @@ def tree(root):
         if rel=="manifest.json":continue
         st=p.lstat()
         if st.st_uid!=0 or st.st_mode&0o022 or not(stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
-            raise ValueError("Untrusted intelligence runtime object")
+            raise ValueError(f"Untrusted intelligence runtime object: {rel} (uid {st.st_uid}, mode {stat.S_IMODE(st.st_mode):04o})")
         if stat.S_ISREG(st.st_mode):
             if st.st_nlink!=1:raise ValueError("Unexpected hardlink in language runtime")
             result[rel]={"mode":stat.S_IMODE(st.st_mode),"sha256":hashlib.sha256(p.read_bytes()).hexdigest()}
@@ -123,7 +148,7 @@ def publish_pyright(data):
         if os.path.lexists(link) and (not link.is_symlink() or link.lstat().st_uid!=0 or os.readlink(link)!=str(root/name)):
             raise ValueError("Refusing to overwrite unrelated language executable")
     if not os.path.lexists(root):
-        stage=Path(tempfile.mkdtemp(prefix=".pyright-",dir=ROOT))
+        stage=private_stage(ROOT,".pyright-")
         unpack_pyright(data,stage)
         for name,target in (("pyright","index.js"),("pyright-langserver","langserver.index.js")):
             with (stage/name).open("xb") as f:
@@ -278,7 +303,7 @@ def publish_fdx(binary,pin):
         previous=verify_fdx(allow_legacy=True)
         old_target=previous/"fdx"
     if not os.path.lexists(root):
-        stage=Path(tempfile.mkdtemp(prefix=".fdx-",dir=ROOT))
+        stage=private_stage(ROOT,".fdx-")
         with (stage/"fdx").open("xb") as f:
             f.write(data);os.fchmod(f.fileno(),0o755);f.flush();os.fsync(f.fileno())
         with (stage/"manifest.json").open("x") as f:
@@ -341,7 +366,7 @@ def ensure_fdx():
         raise ValueError("Missing authorized non-root FDX build account; invoke OneClick with sudo as operator")
     account=pwd.getpwuid(int(raw))
     if account.pw_name in ("root","cptr"):raise ValueError("Unsafe FDX build account")
-    workspace=Path(tempfile.mkdtemp(prefix="cptr-fdx-builder-",dir="/var/tmp"))
+    workspace=private_stage("/var/tmp","cptr-fdx-builder-")
     os.chown(workspace,account.pw_uid,account.pw_gid)
     # Root-owned helper files; the build is confined to the separate operator
     # workspace and uses the existing bounded build supervisor.

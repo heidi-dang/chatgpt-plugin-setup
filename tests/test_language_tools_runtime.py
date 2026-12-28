@@ -14,6 +14,20 @@ class LanguageRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=m['unpack_pyright'](self.archive(),Path(d))
             self.assertEqual((root/'langserver.index.js').read_bytes(),b'lsp')
+    def test_private_stage_does_not_propagate_default_acl(self):
+        import os,shutil,stat,subprocess
+        if shutil.which("setfacl") is None:
+            self.skipTest("setfacl unavailable")
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["setfacl","-d","-m","u::rwx,g::rwx,o::---",d],check=True)
+            stage=m["private_stage"](d,"fresh-")
+            root=m["unpack_pyright"](self.archive([("package/nested/deep/file.js",b"x")]),stage)
+            self.assertEqual(stat.S_IMODE(stage.stat().st_mode),0o700)
+            self.assertNotEqual(os.getxattr(d,"system.posix_acl_default"),b"")
+            for item in root.rglob("*"):
+                self.assertEqual(item.stat().st_mode&0o022,0,str(item))
+            with self.assertRaises(OSError):
+                os.getxattr(stage,"system.posix_acl_default")
     def test_traversal_and_duplicate_rejected(self):
         for member in ('package/../../escape','/tmp/escape','package/index.js'):
             with self.subTest(member=member), tempfile.TemporaryDirectory() as d:
