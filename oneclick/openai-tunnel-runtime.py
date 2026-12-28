@@ -302,6 +302,27 @@ def prepare(binding,ports,archive):
     print(f"Prepared authenticated outbound tunnel; local health port {plan['health_port']}. New credentials required.")
 
 
+def effective_mcp_port(plan):
+    """Recognize only our root-managed release-bound private connector drop-in."""
+    path=UNIT.parent/"cptr-tunnel.service.d/50-private-connector.conf"
+    if not os.path.lexists(path):
+        return plan["mcp_port"]
+    trusted_dir(path.parent,0o755)
+    if set(x.name for x in path.parent.iterdir())!={path.name}:
+        raise ValueError("Unexpected tunnel drop-in resources")
+    profile=json.loads(read_file(STATE/"tunnel-connector.json",mode=0o600))
+    port=profile.get("port")
+    if (profile.get("release")!=plan["release"] or profile.get("artifact_digest")!=plan["artifact_digest"]
+            or profile.get("health_port")!=plan["health_port"] or type(port) is not int
+            or port==plan["mcp_port"] or port in PROTECTED_PORTS):
+        raise ValueError("Invalid private connector binding")
+    start=next(line for line in render_unit(port,plan["health_port"]).splitlines() if line.startswith("ExecStart="))
+    expected=("[Unit]\nRequires=cptr-tunnel-mcp.service\nAfter=cptr-tunnel-mcp.service\n\n[Service]\nExecStart=\n"+start+"\n").encode()
+    if read_file(path,mode=0o644)!=expected:
+        raise ValueError("Unexpected private connector drop-in")
+    return port
+
+
 def state_value(prop):
     return subprocess.check_output(["/usr/bin/systemctl","show","-p",prop,"--value",UNIT_NAME],
                                    text=True,timeout=10).strip()
@@ -328,6 +349,7 @@ def ready(plan):
 
 def activate(plan,bearer):
     verify_prepared(plan)
+    effective_mcp_port(plan)
     if read_file(CONFIG/"ready",mode=0o600)!=b"configured\n":
         raise ValueError("Missing tunnel readiness marker")
     env=read_file(CONFIG/"tunnel.env",mode=0o600).decode("ascii")
@@ -386,7 +408,7 @@ def main(args):
         else:
             print(f"prepared=yes configured={'yes' if (CONFIG/'ready').is_file() else 'no'} "
                   f"active={state_value('ActiveState')} enabled={state_value('UnitFileState')} "
-                  f"health_port={plan['health_port']} ready={'yes' if ready(plan) else 'no'}")
+                  f"health_port={plan['health_port']} target_port={effective_mcp_port(plan)} ready={'yes' if ready(plan) else 'no'}")
 
 
 if __name__=="__main__":

@@ -17,6 +17,10 @@ if [[ "${1:-}" == --prepare ]]; then
   shift
   exec bash "$base/oneclick/prepare.sh" "$@"
 fi
+if [[ "${1:-}" == --private-tunnel-connector ]]; then
+  shift
+  exec /usr/bin/python3 -I "$base/oneclick/tunnel-connector-runtime.py" "$@"
+fi
 if [[ "${1:-}" == --openai-tunnel ]]; then
   shift
   exec /usr/bin/python3 -I "$base/oneclick/openai-tunnel-runtime.py" "$@"

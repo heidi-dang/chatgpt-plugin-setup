@@ -104,3 +104,18 @@ sudo /opt/cptr/tunnel-runtime/manage configure
 ```
 
 Credentials are stored in a root-only directory, delivered to the cptr service using systemd LoadCredential, and never added to the sealed release. The new service is enabled at boot only once its own listener reports ready. Its dependencies start the newly installed MCP/backend when needed. A failed new-tunnel activation stops only the new tunnel, not the protected simple-mcp services. `manage activate` retries the configured identity; `manage status` reports readiness without credentials. OpenAI-side connector creation, authenticated remote discovery and public plugin submission are separate gates; Secure MCP Tunnel alone is private and does not satisfy public plugin distribution.
+
+### Private connector compatibility runtime
+
+The plugin must describe the actual transport authentication. The private OpenAI tunnel requires its strong loopback bearer and must not advertise a separate ChatGPT OAuth grant; public/OAuth deployments retain OAuth tool metadata. Never disable HTTP authentication or edit a sealed release in place to change tool metadata.
+
+A verified plugin-only build can be staged as a release-bound, content-hashed private connector runtime and switched independently from the original local MCP unit:
+
+```bash
+python3 -I oneclick/tunnel-connector-runtime.py fingerprint /path/to/verified/plugin/dist
+sudo bash install.sh --private-tunnel-connector prepare /opt/cptr/releases/RELEASE /path/to/verified/plugin/dist PLUGIN_COMMIT DIST_DIGEST
+sudo bash install.sh --private-tunnel-connector switch /opt/cptr/releases/RELEASE
+sudo bash install.sh --private-tunnel-connector status /opt/cptr/releases/RELEASE
+```
+
+The managed connector uses a distinct persistent loopback port, sealed original dependencies, private root-controlled environment, and a separate service required by the tunnel on boot. Switch only after modern/legacy authenticated discovery, no-extra-OAuth metadata, unauthenticated rejection, and actual read-only backend call pass. Only the new tunnel restarts, with rollback on readiness failure; original CPTR backend/MCP and independent simple-mcp tunnel stay intact. ChatGPT-side setup still requires an actual successful connector discovery attempt.
