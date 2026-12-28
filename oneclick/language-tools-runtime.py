@@ -167,17 +167,19 @@ def acquire_pyright():
 FDX_SOURCE="72badcd42b6e1bf3932f1f773e512d6c52c1b47e"
 FDX_LOCK="fc04189b4eb0deb60bbabca19b61df568cc7383501c46a831013d29ad02b1607"
 FDX_RUST="1.101.0"
-FDX_PREVIOUS_PATCH="1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd"
-FDX_PREVIOUS_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
-FDX_PATCH="66e60969a316b7d2c1ea4ce21a893ce002f25f282b1474f3f9328bff29266e53"
-FDX_TREE="596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7"
+FDX_FIRST_PATCH="1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd"
+FDX_PREVIOUS_PATCH="66e60969a316b7d2c1ea4ce21a893ce002f25f282b1474f3f9328bff29266e53"
+FDX_FIRST_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
+FDX_PREVIOUS_TREE="596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7"
+FDX_PATCH="cb2fa9e8f3670f1579597dfc681bfb334bf467a9e95506175112df74239c84e7"
+FDX_TREE="44e7b58d9aac19d36be47b166b76207f88a27bf5"
 
 
 def fdx_receipt(value,allow_legacy=False):
     fields={"source","cargo_lock","rust","sha256","size"}
     legacy=isinstance(value,dict) and set(value)==fields
     permitted={(FDX_PATCH,FDX_TREE)}
-    if allow_legacy:permitted.add((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE))
+    if allow_legacy:permitted.update(((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE),(FDX_FIRST_PATCH,FDX_FIRST_TREE)))
     patched=(isinstance(value,dict) and set(value)==fields|{"patch","source_tree"}
              and (value["patch"],value["source_tree"]) in permitted)
     if (not (patched or (legacy and allow_legacy))
@@ -188,7 +190,7 @@ def fdx_receipt(value,allow_legacy=False):
     return value
 
 
-def probe_fdx(binary,require_graph=True):
+def probe_fdx(binary,require_graph=True,require_paging=True):
     account=pwd.getpwnam("cptr")
     with tempfile.TemporaryDirectory(prefix="cptr-fdx-verify-",dir="/var/tmp") as tmp:
         root=Path(tmp);os.chown(root,account.pw_uid,account.pw_gid)
@@ -214,6 +216,16 @@ def probe_fdx(binary,require_graph=True):
             edges=json.loads(out)[0]["inbound"]
             if {Path(e["path"]).name for e in edges}!={f"consumer_{i}.py" for i in range(40)}:
                 raise ValueError("FDX dependency recall qualification failed")
+        if require_paging:
+            for i in range(40,125):
+                (root/f"consumer_{i}.py").write_text("from sample import sample\n")
+            req={"id":"scale","op":"impact","args":{"paths":["sample.py"],"direction":"in","depth":1,"compact":True}}
+            raw=subprocess.check_output([*argv,str(binary),"serve","--root",tmp],input=(json.dumps(req)+"\n").encode(),timeout=20)
+            page=json.loads(raw.splitlines()[0])
+            assert page["ok"] and page["value"]["pagination"]["total"]==125
+            assert page["value"]["pagination"]["has_more"] is False
+            assert len(page["value"]["targets"][0]["inbound_paths"])==125
+
 
 
 
@@ -231,7 +243,7 @@ def verify_fdx_generation(root,allow_legacy=False):
     if st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o755 or st.st_nlink!=1:
         raise ValueError("Untrusted FDX binary")
     verified_bytes(target,pin)
-    probe_fdx(target,require_graph="patch" in pin)
+    probe_fdx(target,require_graph="patch" in pin,require_paging=pin.get("patch")==FDX_PATCH)
     return pin
 
 def verify_fdx(allow_legacy=False):

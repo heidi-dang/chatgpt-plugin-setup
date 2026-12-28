@@ -3,6 +3,8 @@ on:
   push:
     branches: ['feat/oneclick-v1']
     paths: ['oneclick/**', 'install.sh', 'tests/**', '.github/workflows/full-build.yml']
+  pull_request:
+    branches: ['main']
 permissions:
   contents: read
 jobs:

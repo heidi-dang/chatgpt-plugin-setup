@@ -55,3 +55,5 @@ references. Plain-name SCIP lookup requires one unique local definition in a
 fresh, matching-language provider. Ambiguous or missing identities retain
 conservative structural fallback. Semantic positions are one-based in FDX.
 Cold compiler indexes can take longer than warm queries.
+
+Large dependency requests automatically use compact, bounded, snapshot-bound pages. Follow pagination.next_offset and compare snapshot_sha256 until has_more is false; do not interpret a partial page as an exhaustive dependency result. Nested TypeScript configurations and private temporary JavaScript configs support mixed repositories without inserting an inferred config into the source tree. File index freshness is not compiler semantic completeness.

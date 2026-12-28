@@ -24,3 +24,9 @@ done
 printf "RUN artifact regression suites\n"
 python3 -m unittest discover -s tests -p "test_artifact_*.py"
 python3 tests/test_transfer_worker_lifecycle.py
+
+# Explicitly qualify newly added capability and runtime regression suites.
+for test in asus_development_access backend_test_shards build_runtime_modes compact_runtime intelligence_providers_runtime language_tools_runtime openai_tunnel_runtime release_generation_transaction terminal_recovery tunnel_connector_runtime; do
+  printf 'RUN tests/test_%s.py\n' "$test"
+  python3 "tests/test_$test.py"
+done

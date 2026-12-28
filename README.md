@@ -32,7 +32,56 @@ sudo bash install.sh --development-installer resume "$RELEASE" "$NODE_VERSION" "
 sudo bash install.sh --development-installer verify "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
 ```
 
-`fresh` rejects an existing decision; `resume` continues the recorded transaction without rotating the bootstrap credential; `status` reports the journal phase; `verify` requires a committed decision, matching pinned release tuple/content, and offline database identity. All commands serialize through the global installer lock; status and verification may create lock files but must not perform resource installation. Stop development services before invoking database verification; an active CPTR account process or uncertain/damaged SQLite WAL is refused. Do not delete or edit journals to force recovery. Local service qualification is a separate, disposable-host-only operation; production remains separately gated.
+`fresh` rejects an existing decision; `resume` continues the recorded transaction without rotating the bootstrap credential; `status` reports the journal phase; `verify` requires a committed decision, matching pinned release tuple/content, and offline database identity. All commands serialize through the global installer lock; status and verification may create lock files but must not perform resource installation. Stop development services before invoking database verification; an active CPTR account process or uncertain/damaged SQLite WAL is refused. Do not delete or edit journals to force recovery. Local service qualification is a separate, opt-in operation; it only starts the namespaced CPTR services, never unrelated services, and production remains separately gated.
+
+For a coherent development-only workflow on a compatible Ubuntu host, bootstrap/provision only CPTR-owned resources, then use the explicit orchestration stages. `build` must run as an unprivileged build account (it supervises `build-release.sh` and checks the completed marker, supervision receipt and required artifacts); `seal` runs as root and refuses unbuilt, mismatched, non-root-owned or writable releases before sealing. `install` re-verifies the sealed release content before invoking the root installer transaction, and `qualify` is an explicit journaled local backend/MCP stage with separate `verify`:
+
+```bash
+# Unprivileged build account; the releases directory must be delegated for this build.
+bash install.sh --development-orchestrate build /opt/cptr/releases/NAME oneclick/releases.env
+# Root: seal release (never runs an unbuilt release) and install inactive resources.
+sudo bash install.sh --development-orchestrate seal /opt/cptr/releases/NAME
+sudo bash install.sh --development-orchestrate install fresh /opt/cptr/releases/NAME "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+# Explicit local qualification stage and separate read-only verification.
+sudo bash install.sh --development-orchestrate qualify fresh /opt/cptr/releases/NAME "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+sudo bash install.sh --development-orchestrate qualify verify /opt/cptr/releases/NAME "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+sudo bash install.sh --development-orchestrate report /opt/cptr/releases/NAME "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+```
+
+The public `--development fresh|resume|status|verify RELEASE NODE_VERSION NODE_SHA256 UV_SHA256`
+entry now dispatches to `oneclick/development-dispatcher.py`. **Fresh supports
+an existing Ubuntu 22.04/24.04 host without disposable-machine acknowledgement**,
+invoked through `sudo` by a non-root builder with the root-owned installer
+source and reviewed pinned digests. It preserves unrelated services and databases,
+refuses foreign CPTR paths, and installs only missing prerequisite packages
+without upgrading existing packages. It runs the development bootstrap
+under the inherited global lock, delegates only the new release directory to
+the invoking build account, runs supervised build as that unprivileged account,
+privileged seal (restoring root ownership), then the transactional inactive
+installer. It writes a root-only, durable stage journal at
+`/var/lib/.cptr-development-pipeline.json` with immutable release/toolchain
+binding. The local installation does not activate services until separate
+qualification, and neither the tunnel nor ChatGPT OAuth is enabled automatically.
+CPTR loopback backend/MCP ports are selected around existing listeners, persisted
+under `/var/lib/cptr-oneclick/ports.json` and bound to the sealed service bundle.
+Example on an existing Ubuntu host after verifying the root-owned staged source:
+
+```bash
+sudo bash install.sh --development fresh "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"
+```
+
+`resume` requires the original immutable pipeline intent and builder identity.
+A terminal failed build can be archived outside the delegated releases directory
+under the release-parent lock before retry; active or ambiguous builds are refused.
+Failed output and its terminal receipt are preserved, not deleted. A verified
+completed build may be sealed and installed without rebuilding. Completed
+installation resumes verify the existing installation instead of reinstalling. Existing `--development-installer`, explicit orchestration stages
+and `--development-flow` retain their original behavior. Neither this
+dispatcher nor the other development stages enables services, configures
+tunnel credentials or constitutes ChatGPT client acceptance or production
+qualification.
+
+The additional `--development-flow fresh|resume|status|verify` entry drives the existing guarded install decision for a **prebuilt and sealed** release and emits a component qualification report. It never builds as root, seals an untrusted release automatically, starts local services, configures tunnel credentials, or asserts ChatGPT OAuth acceptance. Full build and seal still require the separately authorized unprivileged/root stages above. For example: `sudo bash install.sh --development-flow fresh "$RELEASE" "$NODE_VERSION" "$NODE_SHA256" "$UV_SHA256"`.\n\n`report` distinguishes `local_backend_mcp=qualified` from `chatgpt`, `tunnel`, `browser`, `plugin` and `production`, which remain `NOT_QUALIFIED`. Tunnel setup requires the interactive `--configure-tunnel` flow with a tunnel ID and restricted runtime key; browser pairing and public plugin/OAuth setup require explicit user consent/credentials. No live tunnel connectivity or ChatGPT acceptance is claimed by local qualification. `RELEASE_QUALIFIED=false` and the production ELK gates remain unchanged.
 
 ## 1. What the three repositories do
 
