@@ -46,6 +46,15 @@ jobs:
             sudo chmod 0755 "$dir"
             test "$(sudo stat -c '%u:%a' "$dir")" = 0:755
           done
+          # The hosted image has an unrelated global TypeScript launcher.
+          # Preserve it in the disposable runner's private backup instead of
+          # asking the installer to overwrite a pre-existing executable.
+          if sudo test -e /usr/local/bin/tsc || sudo test -L /usr/local/bin/tsc; then
+            backup="$(sudo mktemp -d /var/tmp/cptr-ci-runner-launcher-XXXXXX)"
+            sudo mv -T -- /usr/local/bin/tsc "$backup/tsc"
+            sudo test ! -e /usr/local/bin/tsc
+            sudo test ! -L /usr/local/bin/tsc
+          fi
           node_binary="$(realpath -e -- "$(command -v node)")"
           test "$("$node_binary" -p 'process.versions.node.split(".")[0]')" = 22
           sudo test ! -e /opt/cptr-toolchain && sudo test ! -L /opt/cptr-toolchain
