@@ -515,13 +515,25 @@ os.close(fd)
         server=TinyTLSServer(self.cert,self.key,data,"corrupt_then_stall")
         try:
             artifact=artifact_for(f"https://127.0.0.1:{server.port}/a",data)
+            # Give two genuine TLS handshakes and durable partial-reset fsyncs
+            # room even on a cold rotational disk. Prove the invariant directly:
+            # the second worker must receive the identical monotonic deadline,
+            # not a renewed budget. The production timeout is unchanged.
+            deadlines=[]
+            actual_worker=d.resume._run_subprocess_worker
+            def observe_worker(fd, artifact, offset, size, deadline, *args, **kwargs):
+                deadlines.append(deadline)
+                return actual_worker(fd, artifact, offset, size, deadline, *args, **kwargs)
             started=time.monotonic()
-            with self.assertRaisesRegex(TimeoutError,"Transfer deadline"):
-                d.acquire_all(self.cache_dir,{"artifacts":[artifact]},workers=1,timeout=0.9)
+            with patch.object(d.resume,"_run_subprocess_worker",side_effect=observe_worker):
+                with self.assertRaisesRegex(TimeoutError,"Transfer deadline"):
+                    d.acquire_all(self.cache_dir,{"artifacts":[artifact]},workers=1,timeout=3.0)
             elapsed=time.monotonic()-started
             self.assertEqual(len(server.requests),2)
-            self.assertLess(elapsed,1.55)
-            self.assertGreaterEqual(elapsed,0.7)
+            self.assertEqual(len(deadlines),2)
+            self.assertEqual(deadlines[0],deadlines[1])
+            self.assertLess(elapsed,4.0)
+            self.assertGreaterEqual(elapsed,2.7)
             self.assertFalse((self.cache_dir/artifact["sha256"]).exists())
         finally:
             server.close()
