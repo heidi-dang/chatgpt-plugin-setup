@@ -97,11 +97,39 @@ def profile(binding,plan):
     return p
 
 
-def expected_env(port):
+ASUS_SCOPES = ["workspace:read","task:read","coding:read","git:read",
+               "task:write","command:execute"]
+
+
+def base_env(port):
     raw=T["read_file"](Path("/etc/cptr/mcp.env"),mode=0o640)
     lines=raw.decode("ascii").splitlines()
     if sum(x.startswith("PORT=") for x in lines)!=1:raise ValueError("Invalid MCP port environment")
     return ("\n".join(f"PORT={port}" if x.startswith("PORT=") else x for x in lines)+"\n").encode()
+
+
+def scoped_env(port,plan,key):
+    if (plan.get("port")!=port or plan.get("scopes")!=ASUS_SCOPES
+            or not re.fullmatch(r"[a-f0-9]{64}",key)
+            or hashlib.sha256(key.encode()).hexdigest()!=plan.get("key_digest")):
+        raise ValueError("Invalid ASUS system-check credential binding")
+    lines=base_env(port).decode("ascii").splitlines()
+    if sum(x.startswith("CPTR_API_TOKEN=") for x in lines)!=1:raise ValueError("Invalid backend token environment")
+    return ("\n".join(f"CPTR_API_TOKEN={key}" if x.startswith("CPTR_API_TOKEN=") else x for x in lines)+"\n").encode()
+
+
+def expected_env(port):
+    marker=CONFIG/"asus-system-check.active"
+    if not os.path.lexists(marker):return base_env(port)
+    raw=T["read_file"](STATE/"asus-system-check.json",mode=0o600)
+    plan=json.loads(raw)
+    if T["read_file"](marker,mode=0o600)!=hashlib.sha256(raw).hexdigest().encode()+b"\n":
+        raise ValueError("ASUS scoped key activation marker changed")
+    profile=json.loads(T["read_file"](PROFILE,mode=0o600))
+    if plan.get("release")!=profile.get("release") or plan.get("artifact_digest")!=profile.get("artifact_digest"):
+        raise ValueError("ASUS scoped key release binding changed")
+    key=T["read_file"](CONFIG/"asus-system-check.key",mode=0o600).decode("ascii").strip()
+    return scoped_env(port,plan,key)
 
 
 def verify_runtime(p):

@@ -127,3 +127,13 @@ sudo bash install.sh --private-tunnel-connector upgrade /opt/cptr/releases/RELEA
 ```
 
 The upgrade preserves a root-controlled old/new profile intent, both immutable connector runtimes, and the original sealed release. It reuses the same private listener and bearer, atomically changes the dedicated connector unit/profile, restarts only the dedicated connector, verifies authenticated tool-only discovery and tunnel readiness, and replays the previous profile if the readiness check fails.
+
+### Separately authorized ASUS system-check access
+
+The bootstrap identity and its four read-only scopes remain unchanged. Only after the operator explicitly authorizes task creation and local command execution, a dedicated API-only principal and workspace may be provisioned for the private connector:
+
+```bash
+sudo bash install.sh --asus-system-check-access /opt/cptr/releases/RELEASE
+```
+
+The connector receives only workspace:read, task:read, coding:read, git:read, task:write and command:execute. It does not receive coding:write, autonomous:run, command:external, root or delegation authority. The separate key is stored root-only; it is not written to the sealed bundle or displayed. The original backend credential remains valid and read-only. The dedicated workspace and principal are separate from the original owner identity. The command is idempotent and verifies the actual connector's workspace rather than accepting an unverified credential switch.

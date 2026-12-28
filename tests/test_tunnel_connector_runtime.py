@@ -31,6 +31,21 @@ class ConnectorTests(unittest.TestCase):
                 self.m.replace_bound(path,b"new",b"old",0o600)
                 self.assertEqual(path.read_bytes(),b"old")
 
+    def test_scoped_access_does_not_alter_transport_or_grant_external_root_or_delegation(self):
+        import hashlib
+        from unittest.mock import patch
+        old=b"CPTR_API_TOKEN=original\nMCP_ACCESS_TOKEN=existing\nPORT=8789\n"
+        key="a"*64
+        plan={"port":8789,"scopes":self.m.ASUS_SCOPES,"key_digest":hashlib.sha256(key.encode()).hexdigest()}
+        with patch.object(self.m,"base_env",return_value=old):
+            new=self.m.scoped_env(8789,plan,key)
+            self.assertIn(b"MCP_ACCESS_TOKEN=existing\n",new)
+            self.assertIn(b"CPTR_API_TOKEN="+key.encode()+b"\n",new)
+            self.assertNotIn(b"original",new)
+            for bad in ("coding:write","command:external","autonomous:run"):
+                with self.assertRaises(ValueError):
+                    self.m.scoped_env(8789,{**plan,"scopes":[*plan["scopes"],bad]},key)
+
     def test_connector_unit_and_tunnel_dropin(self):
         commit="a"*40
         u=self.m.connector_unit(commit)
