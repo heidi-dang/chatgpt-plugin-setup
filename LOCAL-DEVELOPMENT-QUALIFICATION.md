@@ -8,6 +8,29 @@ The public `install.sh --development fresh|resume|status|verify RELEASE NODE_VER
 
 Persistent local ports are assigned before bundle sealing; the root-controlled single-link `ports.json` is reused rather than renumbered. The operator command `cptrctl doctor` probes its verified backend and MCP ports. Run it from a trusted installer checkout with appropriate root read access to that protected journal. `cptrctl doctor --legacy-defaults` explicitly probes the historical 8000/8787 pair and is not evidence of the currently installed assignment. Health probes alone do not establish authentication, sandbox, OAuth, or tunnel authorization.
 
+## Authorized retirement of a legacy uninstalled attempt
+
+The normal dispatcher deliberately refuses a legacy running receipt without
+complete process identity. If an operator has recorded the exact old boot ID,
+original root journal SHA-256, and original receipt SHA-256 before an authorized
+reboot, the separate root-only `retire-legacy-development.py` entry can retire
+that never-installed attempt. It checks the current boot differs, original file
+metadata predates the current boot, exact identities/hashes and absence of any
+installed transaction or CPTR units. The operation archives the original tree,
+receipt and journal without replacing or rewriting their contents, and restores
+the delegated empty releases parent to root. The durable retirement intent
+makes a same-boot interrupted archival replay safe. It is not an uninstall,
+an upgrade command, or a substitute for proof of a genuine reboot.
+
+If a new local proposal needs a different digest-pinned Node/UV tree, the
+separately staged toolchain path is restricted to the two digest prefixes.
+`rotate-development-toolchain.py` independently verifies both complete
+provenance trees and atomically exchanges them only on a never-installed
+host with no active pipeline or CPTR service and no current toolchain user.
+The complete older tree is retained under an explicit archive name. The
+normal dispatcher does not change the toolchain identity of an existing
+pipeline. Neither maintenance entry creates production release authority.
+
 ## Optional offline source acquisition for local development
 
 A separate root-controlled installer source snapshot may opt into local Git

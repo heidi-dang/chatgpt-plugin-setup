@@ -43,9 +43,7 @@ fi
  npm ci --prefix cptr/frontend &&
  npm --prefix cptr/frontend run build:clean &&
  UV_LINK_MODE=copy UV_PYTHON_INSTALL_DIR="$stage/python-runtime" UV_PYTHON_PREFERENCE=only-managed uv sync --frozen --all-extras --group dev &&
- export CPTR_DATA_DIR="$stage/test-data" &&
- .venv/bin/python -c "import asyncio; from cptr.utils.db import init_db; asyncio.run(init_db())" &&
- .venv/bin/python -m pytest -q &&
+ bash "$helpers/run-backend-build-tests.sh" "$stage/computer" &&
  uv build --wheel --out-dir "$stage/wheels" &&
  python3 -I "$helpers/verify-wheel.py" "$stage/computer" "$stage/wheels" &&
  UV_LINK_MODE=copy uv pip install --python .venv/bin/python --no-deps --reinstall "$stage"/wheels/*.whl &&

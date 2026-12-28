@@ -15,7 +15,7 @@ for test in diagnostics staging service-render preparation installer-dispatch bu
   printf 'RUN tests/%s.sh\n' "$test"
   bash "tests/$test.sh"
 done
-for test in host_ports build_orchestration tunnel probe local_unit_transaction local_qualification development_orchestrator development_dispatcher local_source_bundle toolchain toolchain_provenance cleanup_toolchain_staging resume_bundle host_provision_transaction node_runtime replit_qualification sqlite_backup sqlite_restore rollback_journal transaction_coordinator transaction_adapters legacy_journal installer_coordinator global_installer_lock database_identity; do
+for test in host_ports build_orchestration build_backend_scratch tunnel probe local_unit_transaction local_qualification development_orchestrator development_dispatcher local_source_bundle legacy_retirement development_toolchain_rotation toolchain toolchain_provenance cleanup_toolchain_staging resume_bundle host_provision_transaction node_runtime replit_qualification sqlite_backup sqlite_restore rollback_journal transaction_coordinator transaction_adapters legacy_journal installer_coordinator global_installer_lock database_identity; do
   printf 'RUN tests/test_%s.py\n' "$test"
   python3 "tests/test_$test.py"
 done
