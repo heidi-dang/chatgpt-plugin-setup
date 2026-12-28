@@ -25,10 +25,17 @@ class LanguageRuntimeTests(unittest.TestCase):
             self.assertEqual(m['verified_bytes'](p,spec),b'abc')
             with self.assertRaises(ValueError):m['verified_bytes'](p,{**spec,'sha256':'0'*64})
     def test_fdx_provenance_rejects_wrong_source_or_toolchain(self):
-        pin={"source":m["FDX_SOURCE"],"cargo_lock":m["FDX_LOCK"],"rust":m["FDX_RUST"],"sha256":"a"*64,"size":123}
+        pin={"source":m["FDX_SOURCE"],"cargo_lock":m["FDX_LOCK"],"rust":m["FDX_RUST"],"patch":m["FDX_PATCH"],"source_tree":m["FDX_TREE"],"sha256":"a"*64,"size":123}
         self.assertEqual(m["fdx_receipt"](pin),pin)
-        for key,value in (("source","0"*40),("cargo_lock","0"*64),("rust","1.0.0"),("size",0)):
+        for key,value in (("source","0"*40),("cargo_lock","0"*64),("rust","1.0.0"),("patch","0"*64),("source_tree","0"*40),("size",0)):
             with self.assertRaises(ValueError):m["fdx_receipt"]({**pin,key:value})
+
+    def test_patched_source_receipt_required_for_new_install(self):
+        pin={"source":m["FDX_SOURCE"],"cargo_lock":m["FDX_LOCK"],"rust":m["FDX_RUST"],"sha256":"a"*64,"size":123}
+        with self.assertRaises(ValueError):m["fdx_receipt"](pin)
+        self.assertEqual(m["fdx_receipt"](pin,True),pin)
+        patch=Path(__file__).resolve().parents[1]/"oneclick/fdx-dependency-resolution.patch"
+        self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(),m["FDX_PATCH"])
 
     def test_installer_host_adapter_ensures_and_verifies_both_tools(self):
         from unittest.mock import Mock

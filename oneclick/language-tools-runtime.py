@@ -167,10 +167,16 @@ def acquire_pyright():
 FDX_SOURCE="72badcd42b6e1bf3932f1f773e512d6c52c1b47e"
 FDX_LOCK="fc04189b4eb0deb60bbabca19b61df568cc7383501c46a831013d29ad02b1607"
 FDX_RUST="1.101.0"
+FDX_PATCH="1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd"
+FDX_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
 
 
-def fdx_receipt(value):
-    if (not isinstance(value,dict) or set(value)!={"source","cargo_lock","rust","sha256","size"}
+def fdx_receipt(value,allow_legacy=False):
+    fields={"source","cargo_lock","rust","sha256","size"}
+    legacy=isinstance(value,dict) and set(value)==fields
+    patched=(isinstance(value,dict) and set(value)==fields|{"patch","source_tree"}
+             and value["patch"]==FDX_PATCH and value["source_tree"]==FDX_TREE)
+    if (not (patched or (legacy and allow_legacy))
             or value["source"]!=FDX_SOURCE or value["cargo_lock"]!=FDX_LOCK or value["rust"]!=FDX_RUST
             or not isinstance(value["sha256"],str) or not re.fullmatch(r"[0-9a-f]{64}",value["sha256"])
             or type(value["size"]) is not int or not 0<value["size"]<=64*1024*1024):
@@ -178,7 +184,7 @@ def fdx_receipt(value):
     return value
 
 
-def probe_fdx(binary):
+def probe_fdx(binary,require_graph=True):
     account=pwd.getpwnam("cptr")
     with tempfile.TemporaryDirectory(prefix="cptr-fdx-verify-",dir="/var/tmp") as tmp:
         root=Path(tmp);os.chown(root,account.pw_uid,account.pw_gid)
@@ -196,30 +202,49 @@ def probe_fdx(binary):
                 value.get("value",{}).get("protocol")!=2 or
                 not {"read","search","outline"}<=set(value["value"]["selected_capabilities"])):
             raise ValueError("FDX daemon protocol qualification failed")
+        if require_graph:
+            for i in range(40):
+                (root/f"consumer_{i}.py").write_text("from sample import sample\n")
+            out=subprocess.check_output([*argv,str(binary),"impact",str(root/"sample.py"),
+                "--root",tmp,"--direction","in","--format","json"],timeout=20)
+            edges=json.loads(out)[0]["inbound"]
+            if {Path(e["path"]).name for e in edges}!={f"consumer_{i}.py" for i in range(40)}:
+                raise ValueError("FDX dependency recall qualification failed")
 
 
-def verify_fdx():
-    trusted_dir(ROOT,0o755)
-    link=BIN/"fdx"
-    if not link.is_symlink() or link.lstat().st_uid!=0:
-        raise ValueError("FDX launcher not managed")
-    target=Path(os.readlink(link));root=target.parent
-    if root.parent!=ROOT or target.name!="fdx":
-        raise ValueError("Unexpected FDX launcher target")
+
+def verify_fdx_generation(root,allow_legacy=False):
+    if root.parent!=ROOT:raise ValueError("Unexpected FDX runtime root")
     trusted_dir(root,0o755)
+    target=root/"fdx"
     manifest=root/"manifest.json"
     if manifest.is_symlink() or manifest.stat().st_uid!=0 or stat.S_IMODE(manifest.stat().st_mode)!=0o600:
         raise ValueError("Untrusted FDX receipt")
-    pin=fdx_receipt(json.loads(manifest.read_text()))
+    pin=fdx_receipt(load_small_json(manifest,0),allow_legacy)
     if root.name!="fdx-"+FDX_SOURCE[:12]+"-"+pin["sha256"][:12]:
         raise ValueError("FDX runtime generation path mismatch")
     st=target.lstat()
     if st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o755 or st.st_nlink!=1:
         raise ValueError("Untrusted FDX binary")
     verified_bytes(target,pin)
-    probe_fdx(target)
+    probe_fdx(target,require_graph="patch" in pin)
+    return pin
+
+def verify_fdx(allow_legacy=False):
+    trusted_dir(ROOT,0o755);trusted_dir(BIN,0o755)
+    link=BIN/"fdx"
+    if not link.is_symlink() or link.lstat().st_uid!=0:
+        raise ValueError("FDX launcher not managed")
+    target=Path(os.readlink(link));root=target.parent
+    if target.name!="fdx":raise ValueError("Unexpected FDX launcher target")
+    verify_fdx_generation(root,allow_legacy)
     return root
 
+def replace_fdx_link(link,target):
+    with tempfile.TemporaryDirectory(prefix=".cptr-fdx-link-",dir=BIN) as temp:
+        staged=Path(temp)/"fdx"
+        os.symlink(target,staged)
+        os.replace(staged,link);sync_dir(BIN)
 
 def publish_fdx(binary,pin):
     pin=fdx_receipt(pin);data=verified_bytes(binary,pin)
@@ -228,9 +253,10 @@ def publish_fdx(binary,pin):
     trusted_dir(ROOT,0o755)
     root=ROOT/("fdx-"+FDX_SOURCE[:12]+"-"+pin["sha256"][:12])
     link=BIN/"fdx"
+    old_target=None
     if os.path.lexists(link):
-        if not link.is_symlink() or link.lstat().st_uid!=0 or os.readlink(link)!=str(root/"fdx"):
-            raise ValueError("Refusing to overwrite unrelated FDX executable")
+        previous=verify_fdx(allow_legacy=True)
+        old_target=previous/"fdx"
     if not os.path.lexists(root):
         stage=Path(tempfile.mkdtemp(prefix=".fdx-",dir=ROOT))
         with (stage/"fdx").open("xb") as f:
@@ -248,9 +274,19 @@ def publish_fdx(binary,pin):
         if fdx_receipt(json.loads((root/"manifest.json").read_text()))!=pin:
             raise ValueError("Existing FDX generation differs")
         verified_bytes(root/"fdx",pin)
-    if not os.path.lexists(link):
-        os.symlink(root/"fdx",link);sync_dir(BIN)
-    verify_fdx()
+    if old_target!=root/"fdx":
+        verify_fdx_generation(root)
+        if old_target is not None and os.readlink(link)!=str(old_target):
+            raise ValueError("FDX launcher changed during migration")
+        if old_target is None and os.path.lexists(link):
+            raise ValueError("FDX launcher appeared during migration")
+        replace_fdx_link(link,root/"fdx")
+        try:verify_fdx()
+        except Exception:
+            if old_target is not None:replace_fdx_link(link,old_target)
+            else:link.unlink();sync_dir(BIN)
+            raise
+    else:verify_fdx()
     print("Native FDX protocol 2 installed and verified; no service restart.")
 
 
@@ -266,15 +302,19 @@ def load_small_json(path,uid=None):
 
 def ensure_fdx():
     if os.path.lexists(BIN/"fdx"):
-        verify_fdx()
-        return
+        active=verify_fdx(allow_legacy=True)
+        if "patch" in load_small_json(active/"manifest.json",0):
+            return
     if os.path.lexists(ROOT):
         trusted_dir(ROOT,0o755)
-        generations=list(ROOT.glob("fdx-"+FDX_SOURCE[:12]+"-*"))
-        if len(generations)>1:raise ValueError("Ambiguous retained FDX generations")
+        generations=[]
+        for candidate in ROOT.glob("fdx-"+FDX_SOURCE[:12]+"-*"):
+            trusted_dir(candidate,0o755)
+            pin=fdx_receipt(load_small_json(candidate/"manifest.json",0),True)
+            if "patch" in pin:generations.append((candidate,pin))
+        if len(generations)>1:raise ValueError("Ambiguous retained patched FDX generations")
         if generations:
-            root=generations[0];trusted_dir(root,0o755)
-            publish_fdx(root/"fdx",fdx_receipt(load_small_json(root/"manifest.json",0)))
+            root,pin=generations[0];publish_fdx(root/"fdx",pin)
             return
     raw=os.environ.get("SUDO_UID","")
     if not raw.isdecimal() or int(raw)<1000:
@@ -285,7 +325,7 @@ def ensure_fdx():
     os.chown(workspace,account.pw_uid,account.pw_gid)
     # Root-owned helper files; the build is confined to the separate operator
     # workspace and uses the existing bounded build supervisor.
-    for name in ("build-fdx-runtime.sh","supervise-build.py"):
+    for name in ("build-fdx-runtime.sh","supervise-build.py","fdx-dependency-resolution.patch"):
         p=workspace/name
         shutil.copyfile(BASE/name,p);p.chmod(0o555)
     try:
