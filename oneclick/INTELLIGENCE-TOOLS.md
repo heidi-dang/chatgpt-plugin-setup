@@ -30,3 +30,28 @@ are reused; unrelated executables are never overwritten.
 The first uncached FDX compile adds build time. It does not imply release,
 browser, OAuth, gVisor or fresh-install timing qualification. A signed
 prebuilt distribution needs its own release approval and provenance gates.
+
+## Multilingual dependency and semantic intelligence
+
+The native build additionally verifies and applies the pinned FDX dependency
+and semantic-query patch to the exact upstream Git tree. It fixes static
+absolute/relative Python imports, JS/TS re-exports and literal imports, Rust
+crate-qualified/grouped imports, and indexes inbound relationships once per
+batch. The legacy graph is intentionally heuristic: aliases configured outside
+the source, runtime imports/macros and unsupported constructs are not a proof
+of absence. Use semantic evidence and source search before broad refactoring.
+
+The installer also provisions pinned TypeScript 6.0.3, TypeScript Language
+Server 6.1.0, SCIP TypeScript 0.6.2, and Rust Analyzer/Rust source 1.101.0.
+The npm tree uses the pinned integrity-bearing lock with install scripts
+disabled; Rust comes from the verified official rustup bootstrap and pinned
+component binary. Provider executables run as the authorized CPTR identity.
+The managed provider tree and immutable generation manifest are separate
+from CPTR's sealed release. Existing verified generations are reused.
+
+FDX SCIP semantic providers cover TypeScript, JavaScript and Rust. Python
+uses Pyright for LSP and native static file-import analysis, not SCIP semantic
+references. Plain-name SCIP lookup requires one unique local definition in a
+fresh, matching-language provider. Ambiguous or missing identities retain
+conservative structural fallback. Semantic positions are one-based in FDX.
+Cold compiler indexes can take longer than warm queries.

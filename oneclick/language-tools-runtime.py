@@ -167,15 +167,19 @@ def acquire_pyright():
 FDX_SOURCE="72badcd42b6e1bf3932f1f773e512d6c52c1b47e"
 FDX_LOCK="fc04189b4eb0deb60bbabca19b61df568cc7383501c46a831013d29ad02b1607"
 FDX_RUST="1.101.0"
-FDX_PATCH="1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd"
-FDX_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
+FDX_PREVIOUS_PATCH="1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd"
+FDX_PREVIOUS_TREE="1cacc5160f4b20e0ad6e07eeec8961c995506b76"
+FDX_PATCH="66e60969a316b7d2c1ea4ce21a893ce002f25f282b1474f3f9328bff29266e53"
+FDX_TREE="596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7"
 
 
 def fdx_receipt(value,allow_legacy=False):
     fields={"source","cargo_lock","rust","sha256","size"}
     legacy=isinstance(value,dict) and set(value)==fields
+    permitted={(FDX_PATCH,FDX_TREE)}
+    if allow_legacy:permitted.add((FDX_PREVIOUS_PATCH,FDX_PREVIOUS_TREE))
     patched=(isinstance(value,dict) and set(value)==fields|{"patch","source_tree"}
-             and value["patch"]==FDX_PATCH and value["source_tree"]==FDX_TREE)
+             and (value["patch"],value["source_tree"]) in permitted)
     if (not (patched or (legacy and allow_legacy))
             or value["source"]!=FDX_SOURCE or value["cargo_lock"]!=FDX_LOCK or value["rust"]!=FDX_RUST
             or not isinstance(value["sha256"],str) or not re.fullmatch(r"[0-9a-f]{64}",value["sha256"])
@@ -303,7 +307,7 @@ def load_small_json(path,uid=None):
 def ensure_fdx():
     if os.path.lexists(BIN/"fdx"):
         active=verify_fdx(allow_legacy=True)
-        if "patch" in load_small_json(active/"manifest.json",0):
+        if load_small_json(active/"manifest.json",0).get("patch")==FDX_PATCH:
             return
     if os.path.lexists(ROOT):
         trusted_dir(ROOT,0o755)
@@ -311,7 +315,7 @@ def ensure_fdx():
         for candidate in ROOT.glob("fdx-"+FDX_SOURCE[:12]+"-*"):
             trusted_dir(candidate,0o755)
             pin=fdx_receipt(load_small_json(candidate/"manifest.json",0),True)
-            if "patch" in pin:generations.append((candidate,pin))
+            if pin.get("patch")==FDX_PATCH:generations.append((candidate,pin))
         if len(generations)>1:raise ValueError("Ambiguous retained patched FDX generations")
         if generations:
             root,pin=generations[0];publish_fdx(root/"fdx",pin)
@@ -343,12 +347,16 @@ def ensure_fdx():
         print(f"FDX build evidence retained: {workspace}")
 
 
+def provider_runtime(action):
+    subprocess.run(["/usr/bin/python3","-I",str(BASE/"intelligence-providers-runtime.py"),action],check=True,timeout=1200)
+
 def ensure_all():
     if os.path.lexists(BIN/"pyright") and os.path.lexists(BIN/"pyright-langserver"):
         verify_pyright()
     else:
         publish_pyright(acquire_pyright())
     ensure_fdx()
+    provider_runtime("ensure")
 
 
 def main(args):
@@ -356,7 +364,7 @@ def main(args):
     os.umask(0o022)
     with runpy.run_path(str(BASE/"global-installer-lock.py"))["locked"]():
         if args==["ensure-all"]:ensure_all();return
-        if args==["verify-all"]:verify_pyright();verify_fdx();print("FDX and Pyright verified");return
+        if args==["verify-all"]:verify_pyright();verify_fdx();provider_runtime("verify");print("FDX, Pyright and semantic providers verified");return
         if args==["verify-pyright"]:verify_pyright();print("Pyright verified");return
         if args==["install-pyright"]:publish_pyright(acquire_pyright());return
         if len(args)==2 and args[0]=="install-pyright":

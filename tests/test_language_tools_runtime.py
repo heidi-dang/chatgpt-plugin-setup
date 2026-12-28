@@ -34,6 +34,10 @@ class LanguageRuntimeTests(unittest.TestCase):
         pin={"source":m["FDX_SOURCE"],"cargo_lock":m["FDX_LOCK"],"rust":m["FDX_RUST"],"sha256":"a"*64,"size":123}
         with self.assertRaises(ValueError):m["fdx_receipt"](pin)
         self.assertEqual(m["fdx_receipt"](pin,True),pin)
+        old={**pin,"patch":m["FDX_PREVIOUS_PATCH"],"source_tree":m["FDX_PREVIOUS_TREE"]}
+        with self.assertRaises(ValueError):m["fdx_receipt"](old)
+        self.assertEqual(m["fdx_receipt"](old,True),old)
+
         patch=Path(__file__).resolve().parents[1]/"oneclick/fdx-dependency-resolution.patch"
         self.assertEqual(hashlib.sha256(patch.read_bytes()).hexdigest(),m["FDX_PATCH"])
 
@@ -54,7 +58,7 @@ class LanguageRuntimeTests(unittest.TestCase):
         f=m["ensure_all"];g=f.__globals__;real_exists=g["os"].path.lexists
         with unittest.mock.patch.object(g["os"].path,"lexists",return_value=True), \
              unittest.mock.patch.dict(g,{"verify_pyright":Mock(),"ensure_fdx":Mock(),
-                                         "publish_pyright":Mock(),"acquire_pyright":Mock()},clear=False):
+                                         "publish_pyright":Mock(),"acquire_pyright":Mock(),"provider_runtime":Mock()},clear=False):
             f();g["verify_pyright"].assert_called_once();g["ensure_fdx"].assert_called_once()
-            g["acquire_pyright"].assert_not_called();g["publish_pyright"].assert_not_called()
+            g["acquire_pyright"].assert_not_called();g["publish_pyright"].assert_not_called();g["provider_runtime"].assert_called_once_with("ensure")
 if __name__=='__main__':unittest.main()

@@ -1,14 +1,162 @@
+diff --git a/crates/fdx/src/intelligence/semantic/query.rs b/crates/fdx/src/intelligence/semantic/query.rs
+index 088f96b..f8fce9a 100644
+--- a/crates/fdx/src/intelligence/semantic/query.rs
++++ b/crates/fdx/src/intelligence/semantic/query.rs
+@@ -10,6 +10,7 @@ use crate::intelligence::semantic::fallback::{
+     structural_references, FallbackReference, FallbackRole,
+ };
+ use crate::intelligence::semantic::provider::ProviderState;
++use crate::intelligence::semantic::health::ProviderFreshness;
+ use crate::intelligence::semantic::registry::ProviderRegistry;
+ use crate::intelligence::semantic::router::{
+     plan_routing, Completeness, EvidenceSource, IntelligenceIntent,
+@@ -92,6 +93,46 @@ type ScipResolved = (
+     Option<String>,
+ );
+ 
++/// Resolve a plain name only when a unique, fresh, language-matching SCIP
++/// definition is available. Otherwise decline semantic completeness.
++fn resolve_scip_identity(db: &EvidenceDatabase, lang: LanguageId, symbol: &str, states: &[ProviderState]) -> Result<Option<String>, QueryError> {
++    let simple = !symbol.is_empty() && symbol.chars().all(|c| c == '_' || c == '$' || c.is_alphanumeric());
++    let mut stmt = db.conn.prepare(
++        "SELECT symbol_identity,canonical_path,provider,provider_fingerprint,metadata
++         FROM nodes WHERE stale=0 AND provider IS NOT NULL AND symbol_identity IS NOT NULL
++         AND (symbol_identity=?1 OR (?2 AND instr(symbol_identity,?1)>0
++         AND EXISTS(SELECT 1 FROM edges e WHERE e.to_node=nodes.stable_id AND e.kind='defines'
++                    AND e.provider='scip' AND e.stale=0)))
++         LIMIT 10001"
++    )?;
++    let mut rows = stmt.query(rusqlite::params![symbol,simple])?;
++    let mut identities = std::collections::BTreeSet::new();
++    let mut count = 0;
++    while let Some(row) = rows.next()? {
++        count += 1;
++        if count > 10000 { return Ok(None); }
++        let identity: String = row.get(0)?;
++        let path: Option<String> = row.get(1)?;
++        let provider: String = row.get(2)?;
++        let fingerprint: Option<String> = row.get(3)?;
++        let metadata: Option<String> = row.get(4)?;
++        let matching_language = path.as_deref().and_then(|p| Path::new(p).extension())
++            .and_then(|e| e.to_str()).map(|e| lang.extensions().contains(&e)).unwrap_or(false);
++        let fresh = states.iter().any(|state| state.provider_id() == provider &&
++            state.freshness == ProviderFreshness::Fresh && state.scope.languages.contains(&lang) &&
++            fingerprint.as_deref() == Some(state.fingerprint.digest.as_str()));
++        if !matching_language || !fresh { continue; }
++        let exact = identity == symbol;
++        let suffix_match = [format!("/{symbol}()."),format!("/{symbol}."),format!("/{symbol}#"),format!("#{symbol}()."),format!("#{symbol}.")]
++            .iter().any(|suffix| identity.ends_with(suffix.as_str()));
++        if exact || (simple && (parse_display_name(metadata.as_deref()).as_deref()==Some(symbol) || suffix_match)) {
++            identities.insert(identity);
++        }
++        if identities.len()>1 { return Ok(None); }
++    }
++    Ok(identities.into_iter().next())
++}
++
+ /// Resolve the SCIP graph reference set for a symbol: the symbol node plus
+ /// incoming semantic edges with occurrence positions. Returns the provider
+ /// that produced the node so provenance stays precise.
+@@ -163,9 +204,9 @@ fn query_scip(db: &EvidenceDatabase, symbol: &str) -> Result<Option<ScipResolved
+                 symbol: symbol.to_string(),
+                 display_name: parse_display_name(symbol_meta.as_deref()),
+                 path: path.clone(),
+-                start_line: pos.start_line,
++                start_line: pos.start_line.saturating_add(1),
+                 start_character: pos.start_character,
+-                end_line: pos.end_line,
++                end_line: pos.end_line.saturating_add(1),
+                 end_character: pos.end_character,
+                 role,
+             });
+@@ -287,7 +328,8 @@ pub fn query_references(
+     match plan.primary {
+         EvidenceSource::Scip => {
+             if let Some(d) = db {
+-                if let Some((scip_refs, provider, fp, src_id, src_hash)) = query_scip(d, symbol)? {
++                if let Some(identity) = resolve_scip_identity(d, lang, symbol, &states)? {
++                if let Some((scip_refs, provider, fp, src_id, src_hash)) = query_scip(d, &identity)? {
+                     return Ok(ReferenceResult {
+                         references: scip_refs,
+                         provenance: EvidenceProvenance {
+@@ -307,6 +349,7 @@ pub fn query_references(
+                         source: EvidenceSource::Scip,
+                     });
+                 }
++                }
+             }
+             // Symbol not present in a fresh provider graph (or no database):
+             // do NOT claim absence; degrade to structural evidence.
 diff --git a/crates/fdx/src/reader/impact.rs b/crates/fdx/src/reader/impact.rs
-index 350fdeb..614e535 100644
+index 350fdeb..79644cb 100644
 --- a/crates/fdx/src/reader/impact.rs
 +++ b/crates/fdx/src/reader/impact.rs
-@@ -125,11 +125,11 @@ impl std::str::FromStr for ImpactDirection {
+@@ -41,14 +41,12 @@ pub fn analyze_impact(
+     direction: ImpactDirection,
+     cache: &AstCache,
+ ) -> anyhow::Result<Vec<ImpactResult>> {
++    if depth > 1 { anyhow::bail!("Impact analysis depth > 1 is not supported until full multi-level dependency graph traversal is implemented; specify --depth 1"); }
+     let mut results = Vec::new();
+-
+-    // Pre-index all code files under root
+-    let all_files = collect_code_files(root)?;
+-    let file_index: HashMap<PathBuf, String> = all_files
+-        .iter()
+-        .filter_map(|p| std::fs::read_to_string(p).ok().map(|s| (p.clone(), s)))
+-        .collect();
++    // Parse each source once irrespective of requested target count.
++    let inbound_index = if direction == ImpactDirection::In || direction == ImpactDirection::Both {
++        build_inbound_index(root)?
++    } else { HashMap::new() };
+ 
+     for target in targets {
+         let target_str = target.to_string_lossy().to_string();
+@@ -60,35 +58,12 @@ pub fn analyze_impact(
+         let mut outbound = Vec::new();
+         let mut inbound = Vec::new();
+ 
+-        if depth > 1 {
+-            anyhow::bail!("Impact analysis depth > 1 is not supported until full multi-level dependency graph traversal is implemented; specify --depth 1");
+-        }
+-
+         if direction == ImpactDirection::Out || direction == ImpactDirection::Both {
+-            let direct = find_outbound_deps(target, &target_source, root, &file_index, cache)?;
+-            outbound.extend(direct);
++            outbound = find_outbound_deps(target, &target_source, root, cache)?;
+         }
+-
+         if direction == ImpactDirection::In || direction == ImpactDirection::Both {
+-            inbound = find_inbound_deps(target, root, &file_index)?;
+-
+-            if depth >= 2 {
+-                let mut seen = HashSet::new();
+-
+-                for dep in &inbound {
+-                    if let Some(ref path_str) = dep.path {
+-                        let dep_path = PathBuf::from(path_str);
+-                        if seen.contains(&dep_path) {
+-                            continue;
+-                        }
+-                        seen.insert(dep_path.clone());
+-                        // Find what imports this inbound file (one more hop)
+-                        if let Ok(_next) = find_inbound_deps(&dep_path, root, &file_index) {
+-                            // Not adding to keep result focused
+-                        }
+-                    }
+-                }
+-            }
++            let canonical = target.canonicalize().unwrap_or_else(|_| target.clone());
++            inbound = inbound_index.get(&canonical).cloned().unwrap_or_default();
+         }
+ 
+         results.push(ImpactResult {
+@@ -125,11 +100,10 @@ impl std::str::FromStr for ImpactDirection {
  fn find_outbound_deps(
      target: &Path,
      source: &str,
 -    _root: &Path,
+-    _file_index: &HashMap<PathBuf, String>,
 +    root: &Path,
-     _file_index: &HashMap<PathBuf, String>,
      cache: &AstCache,
  ) -> anyhow::Result<Vec<ImpactDep>> {
 -    let imports = extract_imports(target, source)?;
@@ -16,30 +164,79 @@ index 350fdeb..614e535 100644
      let mut deps = Vec::new();
      let mut seen = HashSet::new();
  
-@@ -170,7 +170,7 @@ fn find_outbound_deps(
+@@ -168,273 +142,308 @@ fn find_outbound_deps(
+     Ok(deps)
+ }
  
- fn find_inbound_deps(
-     target: &Path,
+-fn find_inbound_deps(
+-    target: &Path,
 -    _root: &Path,
-+    root: &Path,
-     file_index: &HashMap<PathBuf, String>,
- ) -> anyhow::Result<Vec<ImpactDep>> {
-     let mut deps = Vec::new();
-@@ -183,7 +183,7 @@ fn find_inbound_deps(
-             continue;
-         }
- 
+-    file_index: &HashMap<PathBuf, String>,
+-) -> anyhow::Result<Vec<ImpactDep>> {
+-    let mut deps = Vec::new();
+-    let target_canonical = target
+-        .canonicalize()
+-        .unwrap_or_else(|_| target.to_path_buf());
+-
+-    for (file_path, source) in file_index {
+-        if file_path == &target_canonical {
+-            continue;
+-        }
+-
 -        let imports = extract_imports(file_path, source)?;
-+        let imports = extract_imports(file_path, source, root)?;
-         let mut used_symbols = Vec::new();
-         let mut used_lines = Vec::new();
- 
-@@ -214,227 +214,284 @@ fn find_inbound_deps(
+-        let mut used_symbols = Vec::new();
+-        let mut used_lines = Vec::new();
+-
+-        for imp in imports {
+-            if let Some(ref resolved) = imp.resolved_path {
+-                let resolved_canonical =
+-                    resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
+-                if resolved_canonical == target_canonical {
+-                    used_symbols.push(imp.name.clone());
+-                    used_lines.push(imp.line_number);
+-                }
+-            }
++fn build_inbound_index(root: &Path) -> anyhow::Result<HashMap<PathBuf, Vec<ImpactDep>>> {
++    let mut index: HashMap<PathBuf, Vec<ImpactDep>> = HashMap::new();
++    for file in collect_code_files(root)? {
++        let Ok(canonical) = file.canonicalize() else { continue };
++        let Ok(source) = std::fs::read_to_string(&canonical) else { continue };
++        let imports = extract_imports(&canonical, &source, root)?;
++        let mut by_target: HashMap<PathBuf, (Vec<String>,Vec<usize>)> = HashMap::new();
++        for import in imports {
++            let Some(path) = import.resolved_path else { continue };
++            let Ok(target) = path.canonicalize() else { continue };
++            if target == canonical { continue; }
++            let (symbols,lines) = by_target.entry(target).or_default();
++            symbols.push(import.name); lines.push(import.line_number);
+         }
+-
+-        if !used_symbols.is_empty() {
+-            deps.push(ImpactDep {
+-                path: Some(file_path.to_string_lossy().to_string()),
+-                resolved: true,
+-                name: target
+-                    .file_stem()
+-                    .unwrap_or_default()
+-                    .to_string_lossy()
+-                    .to_string(),
+-                symbols_used: used_symbols,
+-                at_lines: used_lines,
+-                prototypes: Vec::new(),
++        for (target,(symbols,lines)) in by_target {
++            let name = target.file_stem().unwrap_or_default().to_string_lossy().into_owned();
++            index.entry(target).or_default().push(ImpactDep {
++                path: Some(canonical.to_string_lossy().into_owned()), resolved:true,
++                name, symbols_used:symbols, at_lines:lines, prototypes:Vec::new()
+             });
          }
      }
- 
-+    deps.sort_by(|a,b| a.path.cmp(&b.path));
-     Ok(deps)
+-
+-    Ok(deps)
++    for entries in index.values_mut() {
++        entries.sort_by(|a,b| a.path.cmp(&b.path));
++    }
++    Ok(index)
  }
  
  /// Extract imports from a source file. Best-effort per language.
@@ -447,7 +644,11 @@ index 350fdeb..614e535 100644
 +            return None;
 +        }
 +        path.push(part);
-+    }
+     }
+-    // Try module/__init__.py
+-    let pkg_dir = dir.join(module.trim_start_matches('.')).join("__init__.py");
+-    if pkg_dir.exists() {
+-        return Some(pkg_dir);
 +    Some(path)
 +}
 +
@@ -458,10 +659,7 @@ index 350fdeb..614e535 100644
 +    if dots == 0 {
 +        return vec![root.join(&relative), root.join("src").join(relative)];
      }
--    // Try module/__init__.py
--    let pkg_dir = dir.join(module.trim_start_matches('.')).join("__init__.py");
--    if pkg_dir.exists() {
--        return Some(pkg_dir);
+-    None
 +    let Some(mut base) = file.parent() else { return Vec::new() };
 +    // A src-layout source directory is a search root, not a package ancestor.
 +    let src = root.join("src");
@@ -470,8 +668,7 @@ index 350fdeb..614e535 100644
 +        let Some(parent) = base.parent() else { return Vec::new() };
 +        if parent == boundary || !parent.starts_with(boundary) { return Vec::new(); }
 +        base = parent;
-     }
--    None
++    }
 +    if base == boundary || !base.starts_with(boundary) { return Vec::new(); }
 +    vec![base.join(relative)]
 +}
@@ -492,7 +689,7 @@ index 350fdeb..614e535 100644
  }
  
  fn extract_java_imports(_path: &Path, source: &str) -> anyhow::Result<Vec<ImportRef>> {
-@@ -481,29 +538,24 @@ fn extract_java_imports(_path: &Path, source: &str) -> anyhow::Result<Vec<Import
+@@ -481,29 +490,24 @@ fn extract_java_imports(_path: &Path, source: &str) -> anyhow::Result<Vec<Import
      Ok(imports)
  }
  
@@ -503,6 +700,13 @@ index 350fdeb..614e535 100644
 -    // Try exact path
 -    if resolved.exists() {
 -        return Some(resolved);
+-    }
+-    // Try with .js, .ts, .jsx, .tsx extensions
+-    for ext in &[".ts", ".tsx", ".js", ".jsx"] {
+-        let with_ext = resolved.with_extension(&ext[1..]);
+-        if with_ext.exists() {
+-            return Some(with_ext);
+-        }
 +fn resolve_relative_path(current: &Path, import_path: &str, root: &Path) -> Option<PathBuf> {
 +    if !(import_path.starts_with("./") || import_path.starts_with("../")) { return None; }
 +    let resolved = current.parent()?.join(import_path);
@@ -518,22 +722,15 @@ index 350fdeb..614e535 100644
 +    for ext in variants {
 +        if let Some(path) = contained_file(root, &resolved.with_extension(ext)) { return Some(path); }
      }
--    // Try with .js, .ts, .jsx, .tsx extensions
--    for ext in &[".ts", ".tsx", ".js", ".jsx"] {
--        let with_ext = resolved.with_extension(&ext[1..]);
--        if with_ext.exists() {
--            return Some(with_ext);
--        }
-+    for ext in &["ts","tsx","js","jsx","mjs","cjs","mts","cts"] {
-+        if let Some(path) = contained_file(root,&resolved.join(format!("index.{ext}"))) { return Some(path); }
-     }
 -    // Try index file in directory
 -    for ext in &["ts", "tsx", "js", "jsx"] {
 -        let index_file = resolved.join(format!("index.{}", ext));
 -        if index_file.exists() {
 -            return Some(index_file);
 -        }
--    }
++    for ext in &["ts","tsx","js","jsx","mjs","cjs","mts","cts"] {
++        if let Some(path) = contained_file(root,&resolved.join(format!("index.{ext}"))) { return Some(path); }
+     }
 -
      None
  }
@@ -622,3 +819,37 @@ index 0000000..c24c113
 +    write(root, "src/decoy.rs", "// use crate::math::calc;\nconst S: &str = \"use crate::math::calc;\";\n");
 +    assert_eq!(inbound(root, "src/math.rs"), ["src/lib.rs","src/consumer.rs","src/grouped.rs"].into_iter().map(String::from).collect());
 +}
+diff --git a/crates/fdx/tests/test_semantic.rs b/crates/fdx/tests/test_semantic.rs
+index 6d973c3..2a86ad9 100644
+--- a/crates/fdx/tests/test_semantic.rs
++++ b/crates/fdx/tests/test_semantic.rs
+@@ -174,6 +174,29 @@ fn reference_query_uses_fresh_scip_with_precise_provenance() {
+     assert!(has_position, "occurrence positions must be preserved");
+     let _ = _pd;
+ }
++#[test]
++fn unique_plain_name_uses_precise_provider_and_one_based_positions() {
++    let (_pd, repo, _g) = seed_provider("ok", "basic-ts.scip");
++    let provider = ScipTypescriptProvider::new();
++    refresh_provider(repo.path(), &provider, true).unwrap();
++    let db = open_db(repo.path());
++    let simple = query_references(repo.path(), Some(&db), LanguageId::TypeScript, "foo", IntelligenceIntent::ReferenceComplete).unwrap();
++    let exact = query_references(repo.path(), Some(&db), LanguageId::TypeScript, "scip-typescript npm mypkg 1.0.0 src/a.ts/foo().", IntelligenceIntent::ReferenceComplete).unwrap();
++    assert!(!simple.provenance.degraded);
++    assert_eq!(simple.references, exact.references);
++    assert!(simple.references.iter().all(|r| r.start_line>=1));
++    let wrong_language = query_references(repo.path(), Some(&db), LanguageId::JavaScript, "foo", IntelligenceIntent::ReferenceComplete).unwrap();
++    assert!(wrong_language.provenance.degraded);
++    db.conn.execute("INSERT INTO nodes(stable_id,kind,canonical_path,symbol_identity,package_identity,metadata,provider,provider_fingerprint,generation,source_hash,stale,source_identity)
++        SELECT 'ambiguous-test',kind,canonical_path,'scip-typescript npm mypkg 1.0.0 src/other.ts/foo().',package_identity,metadata,provider,provider_fingerprint,generation,source_hash,stale,source_identity
++        FROM nodes WHERE symbol_identity='scip-typescript npm mypkg 1.0.0 src/a.ts/foo().' AND provider IS NOT NULL LIMIT 1", []).unwrap();
++    db.conn.execute("INSERT INTO edges(stable_id,from_node,to_node,kind,provider,provider_fingerprint,strength,source_identity,source_hash,created_revision,updated_revision,stale)
++        SELECT 'ambiguous-definition',from_node,'ambiguous-test',kind,provider,provider_fingerprint,strength,source_identity,source_hash,created_revision,updated_revision,stale
++        FROM edges WHERE kind='defines' AND to_node IN (SELECT stable_id FROM nodes WHERE symbol_identity='scip-typescript npm mypkg 1.0.0 src/a.ts/foo().') LIMIT 1", []).unwrap();
++    let ambiguous = query_references(repo.path(), Some(&db), LanguageId::TypeScript, "foo", IntelligenceIntent::ReferenceComplete).unwrap();
++    assert!(ambiguous.provenance.degraded);
++}
++
+ #[test]
+ fn missing_provider_is_negative_evidence_never() {
+     let (_pd, repo, _g) = seed_provider("ok", "basic-ts.scip");

@@ -10,8 +10,8 @@ umask 077
 source_sha=72badcd42b6e1bf3932f1f773e512d6c52c1b47e
 lock_sha=fc04189b4eb0deb60bbabca19b61df568cc7383501c46a831013d29ad02b1607
 rust_version=1.101.0
-patch_sha=1bb7ea922ddeafef8fbcabdd4935707346eb7207568694b267aab218872a00fd
-source_tree=1cacc5160f4b20e0ad6e07eeec8961c995506b76
+patch_sha=66e60969a316b7d2c1ea4ce21a893ce002f25f282b1474f3f9328bff29266e53
+source_tree=596be276e850cd09fc7f9ddb0bdf6b7ebf05e5b7
 rustup_sha=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 for name in cargo-home rustup-home src target rustup-init provenance.json; do [[ ! -e "$base/$name" && ! -L "$base/$name" ]] || exit 73; done
 mkdir -m700 "$base/cargo-home" "$base/rustup-home" "$base/src"
